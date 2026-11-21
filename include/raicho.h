@@ -1,0 +1,475 @@
+/*
+ * raicho.h - public C API of Raicho (spec section 17)
+ *
+ * Only opaque handles are exposed. Every function is defined with a
+ * versioned symbol (rch_v1_*); the macros at the bottom of this file map the
+ * plain rch_* names onto them.
+ */
+#ifndef RAICHO_H
+#define RAICHO_H
+
+#include <stddef.h>
+#include <stdint.h>
+
+#ifdef __cplusplus
+extern "C" {
+#endif
+
+#define RCH_IR_MAJOR 1
+#define RCH_IR_MINOR 0
+
+/* ---------------------------------------------------------------- types */
+
+typedef enum rch_type {
+  RCH_VOID = 0,
+  RCH_I8 = 1,
+  RCH_I16 = 2,
+  RCH_I32 = 3,
+  RCH_I64 = 4,
+  RCH_F32 = 5,
+  RCH_F64 = 6,
+  RCH_PTR = 7,
+  RCH_V128 = 8 /* reserved (extension 0x01) */
+} rch_type;
+
+typedef enum rch_cc {
+  RCH_CC_C = 0,
+  RCH_CC_FAST = 1,
+  RCH_CC_SYSV = 2,
+  RCH_CC_WIN64 = 3
+} rch_cc;
+
+typedef enum rch_vis { RCH_VIS_DEFAULT = 0, RCH_VIS_HIDDEN = 1, RCH_VIS_PROTECTED = 2 } rch_vis;
+
+typedef enum rch_link {
+  RCH_LINK_EXTERNAL = 0,
+  RCH_LINK_INTERNAL = 1,
+  RCH_LINK_WEAK = 2,
+  RCH_LINK_COMDAT = 3,
+  RCH_LINK_EXTERN_DECL = 4
+} rch_link;
+
+typedef enum rch_dll { RCH_DLL_NONE = 0, RCH_DLL_IMPORT = 1, RCH_DLL_EXPORT = 2 } rch_dll;
+
+#define RCH_FN_NOINLINE 0x1u
+#define RCH_FN_ALWAYS_INLINE 0x2u
+#define RCH_FN_NORETURN 0x4u
+#define RCH_FN_COLD 0x8u
+
+#define RCH_GF_CONST 0x1u
+#define RCH_GF_TLS 0x2u
+
+typedef enum rch_tls_model {
+  RCH_TLS_GENERAL_DYNAMIC = 0,
+  RCH_TLS_LOCAL_DYNAMIC = 1,
+  RCH_TLS_INITIAL_EXEC = 2,
+  RCH_TLS_LOCAL_EXEC = 3
+} rch_tls_model;
+
+typedef enum rch_status {
+  RCH_OK = 0,
+  RCH_ERR_ARG = 1,
+  RCH_ERR_NOMEM = 2,
+  RCH_ERR_LOAD = 3,
+  RCH_ERR_PARSE = 4,
+  RCH_ERR_VERIFY = 5,
+  RCH_ERR_TARGET = 6,
+  RCH_ERR_SELECT = 7,
+  RCH_ERR_RA = 8,
+  RCH_ERR_OBJ = 9,
+  RCH_ERR_HOST = 10,
+  RCH_ERR_IO = 11
+} rch_status;
+
+/* Trap codes used by implicit traps (explicit `trap N` uses N). */
+#define RCH_TRAP_DIV 0x7fff0001u       /* division by zero / INT_MIN / -1 */
+#define RCH_TRAP_UNALIGNED 0x7fff0002u /* unaligned atomic access          */
+
+/* ---------------------------------------------------------- host table */
+
+typedef struct rch_host {
+  void *ctx;
+  /* required */
+  void *(*alloc)(void *ctx, size_t size, size_t align);
+  void *(*realloc)(void *ctx, void *p, size_t old, size_t now, size_t align);
+  void (*free)(void *ctx, void *p, size_t size, size_t align);
+  void (*log)(void *ctx, int level, const char *msg, size_t len);
+  void (*abort)(void *ctx, const char *msg); /* does not return */
+  /* JIT (NULL disables the JIT) */
+  void *(*exec_alloc)(void *ctx, size_t size);
+  int (*exec_protect)(void *ctx, void *p, size_t size, int mode); /* RW / RX */
+  void (*exec_free)(void *ctx, void *p, size_t size);
+  int (*register_unwind)(void *ctx, void *code, size_t size, const void *info);
+  /* reference interpreter (optional) */
+  int (*thread_spawn)(void *ctx, void (*fn)(void *), void *arg);
+  /* library fallbacks: memcpy, __chkstk, ... */
+  void *(*resolve)(void *ctx, const char *name);
+} rch_host_t;
+
+#define RCH_PROT_RW 0
+#define RCH_PROT_RX 1
+
+#define RCH_LOG_ERROR 0
+#define RCH_LOG_WARN 1
+#define RCH_LOG_INFO 2
+
+/* The standard host for the platform this library was built on (host/). */
+const rch_host_t *rch_v1_host_default(void);
+
+/* -------------------------------------------------------- opaque types */
+
+typedef struct rch_module rch_module;
+typedef struct rch_func rch_func;
+typedef struct rch_block rch_block;
+typedef struct rch_builder rch_builder;
+typedef struct rch_target rch_target;
+typedef struct rch_pipeline rch_pipeline;
+typedef struct rch_obj rch_obj;
+typedef struct rch_jit rch_jit;
+typedef struct rch_diag_list rch_diag_list;
+typedef struct rch_interp rch_interp;
+
+typedef uint32_t rch_val; /* function-local value id */
+typedef uint32_t rch_sig; /* signature index        */
+typedef uint32_t rch_sym; /* symbol reference for globaladdr / relocations */
+
+#define RCH_NOVAL 0xffffffffu
+
+typedef int (*rch_write_cb)(void *ctx, const void *data, size_t len);
+
+/* ------------------------------------------------------- diagnostics */
+
+#define RCH_SEV_ERROR 0
+#define RCH_SEV_WARNING 1
+
+size_t rch_v1_diag_count(const rch_diag_list *dl);
+const char *rch_v1_diag_code(const rch_diag_list *dl, size_t i);    /* "V0201" */
+int rch_v1_diag_severity(const rch_diag_list *dl, size_t i);
+const char *rch_v1_diag_message(const rch_diag_list *dl, size_t i);
+int32_t rch_v1_diag_func(const rch_diag_list *dl, size_t i);  /* -1 if none */
+int32_t rch_v1_diag_block(const rch_diag_list *dl, size_t i); /* -1 if none */
+int32_t rch_v1_diag_inst(const rch_diag_list *dl, size_t i);  /* -1 if none */
+uint32_t rch_v1_diag_line(const rch_diag_list *dl, size_t i);
+uint32_t rch_v1_diag_col(const rch_diag_list *dl, size_t i);
+size_t rch_v1_diag_errors(const rch_diag_list *dl); /* number of errors */
+void rch_v1_diag_free(rch_diag_list *dl);
+
+/* ------------------------------------------------------------ module */
+
+rch_module *rch_v1_module_new(const rch_host_t *host);
+void rch_v1_module_free(rch_module *m);
+
+/* Binary (.rchb) I/O. On failure returns NULL and, if diags != NULL, stores
+ * the diagnostics (V00xx). Older minor versions load unchanged; older major
+ * versions go through the bundled migrator. */
+rch_module *rch_v1_module_load(const rch_host_t *host, const void *bytes, size_t len);
+rch_module *rch_v1_module_load_ex(const rch_host_t *host, const void *bytes, size_t len,
+                                  rch_diag_list **diags);
+rch_status rch_v1_module_write(const rch_module *m, rch_write_cb cb, void *ctx);
+
+/* Text (.rcht) I/O. */
+rch_module *rch_v1_text_parse(const rch_host_t *host, const char *src, size_t len,
+                              rch_diag_list **diags);
+rch_status rch_v1_text_print(const rch_module *m, rch_write_cb cb, void *ctx);
+
+/* extensions: bit n = extension id n */
+void rch_v1_module_set_exts(rch_module *m, uint32_t required, uint32_t optional);
+uint32_t rch_v1_module_required_exts(const rch_module *m);
+uint32_t rch_v1_module_optional_exts(const rch_module *m);
+
+/* signatures */
+rch_sig rch_v1_sig_new(rch_module *m, rch_type ret, const rch_type *params, size_t nparams);
+
+/* functions */
+rch_func *rch_v1_func_new(rch_module *m, const char *name, rch_sig sig, rch_cc cc);
+void rch_v1_func_set_attrs(rch_func *f, rch_vis vis, rch_link link, rch_dll dll, unsigned flags);
+uint32_t rch_v1_func_slot_new(rch_func *f, uint64_t size, uint32_t align);
+size_t rch_v1_func_count(const rch_module *m);
+rch_func *rch_v1_func_at(const rch_module *m, size_t i);
+rch_func *rch_v1_func_find(const rch_module *m, const char *name);
+uint32_t rch_v1_func_index(const rch_func *f);
+const char *rch_v1_func_name(const rch_func *f);
+void rch_v1_value_set_name(rch_func *f, rch_val v, const char *name);
+
+/* globals */
+uint32_t rch_v1_global_new(rch_module *m, const char *name, uint64_t size, uint32_t align);
+void rch_v1_global_set_attrs(rch_module *m, uint32_t g, rch_vis vis, rch_link link, rch_dll dll,
+                             unsigned flags);
+void rch_v1_global_set_tls(rch_module *m, uint32_t g, rch_tls_model model);
+void rch_v1_global_set_section(rch_module *m, uint32_t g, const char *section);
+void rch_v1_global_set_init(rch_module *m, uint32_t g, const void *bytes, uint64_t len);
+void rch_v1_global_add_reloc(rch_module *m, uint32_t g, uint64_t offset, rch_sym target,
+                             int64_t addend);
+rch_sym rch_v1_sym_global(uint32_t g);
+rch_sym rch_v1_sym_func(uint32_t funcidx);
+
+/* ----------------------------------------------------------- builder */
+
+rch_block *rch_v1_block_new(rch_func *f, size_t nargs, const rch_type *argtypes);
+rch_val rch_v1_block_arg(rch_block *b, size_t i);
+void rch_v1_block_set_label(rch_block *b, const char *label);
+rch_builder *rch_v1_builder_at(rch_block *b);
+
+/* opcode numbers are permanent (spec section 5) */
+typedef enum rch_op {
+  RCH_OP_ADD = 0x0000, RCH_OP_SUB = 0x0001, RCH_OP_MUL = 0x0002, RCH_OP_UDIV = 0x0003,
+  RCH_OP_SDIV = 0x0004, RCH_OP_UREM = 0x0005, RCH_OP_SREM = 0x0006, RCH_OP_AND = 0x0007,
+  RCH_OP_OR = 0x0008, RCH_OP_XOR = 0x0009, RCH_OP_SHL = 0x000a, RCH_OP_LSHR = 0x000b,
+  RCH_OP_ASHR = 0x000c, RCH_OP_NEG = 0x000d, RCH_OP_NOT = 0x000e,
+  RCH_OP_EQ = 0x0100, RCH_OP_NE = 0x0101, RCH_OP_ULT = 0x0102, RCH_OP_ULE = 0x0103,
+  RCH_OP_SLT = 0x0104, RCH_OP_SLE = 0x0105,
+  RCH_OP_FADD = 0x0200, RCH_OP_FSUB = 0x0201, RCH_OP_FMUL = 0x0202, RCH_OP_FDIV = 0x0203,
+  RCH_OP_FNEG = 0x0204, RCH_OP_FCMP_EQ = 0x0205, RCH_OP_FCMP_LT = 0x0206,
+  RCH_OP_FCMP_LE = 0x0207, RCH_OP_FCMP_UNO = 0x0208,
+  RCH_OP_ZEXT = 0x0300, RCH_OP_SEXT = 0x0301, RCH_OP_TRUNC = 0x0302, RCH_OP_FPTOSI = 0x0303,
+  RCH_OP_FPTOUI = 0x0304, RCH_OP_SITOFP = 0x0305, RCH_OP_UITOFP = 0x0306,
+  RCH_OP_FPEXT = 0x0307, RCH_OP_FPTRUNC = 0x0308, RCH_OP_BITCAST = 0x0309,
+  RCH_OP_PTRTOINT = 0x030a, RCH_OP_INTTOPTR = 0x030b,
+  RCH_OP_LOAD = 0x0400, RCH_OP_STORE = 0x0401, RCH_OP_SLOTADDR = 0x0402,
+  RCH_OP_GLOBALADDR = 0x0403, RCH_OP_MEMCPY = 0x0404, RCH_OP_MEMSET = 0x0405,
+  RCH_OP_PTRADD = 0x0406,
+  RCH_OP_BR = 0x0500, RCH_OP_BRIF = 0x0501, RCH_OP_SWITCH = 0x0502, RCH_OP_RET = 0x0503,
+  RCH_OP_UNREACHABLE = 0x0504, RCH_OP_CALL = 0x0505, RCH_OP_CALL_INDIRECT = 0x0506,
+  RCH_OP_TRAP = 0x0507,
+  RCH_OP_SELECT = 0x0600, RCH_OP_ICONST = 0x0601, RCH_OP_FCONST = 0x0602,
+  RCH_OP_UADD_OVF = 0x0700, RCH_OP_SADD_OVF = 0x0701, RCH_OP_USUB_OVF = 0x0702,
+  RCH_OP_SSUB_OVF = 0x0703, RCH_OP_UMUL_OVF = 0x0704, RCH_OP_SMUL_OVF = 0x0705,
+  RCH_OP_ALOAD = 0x0800, RCH_OP_ASTORE = 0x0801, RCH_OP_ARMW_XCHG = 0x0802,
+  RCH_OP_ARMW_ADD = 0x0803, RCH_OP_ARMW_SUB = 0x0804, RCH_OP_ARMW_AND = 0x0805,
+  RCH_OP_ARMW_OR = 0x0806, RCH_OP_ARMW_XOR = 0x0807, RCH_OP_ACAS = 0x0808,
+  RCH_OP_FENCE = 0x0809
+} rch_op;
+
+/* generic constructors; the rch_add(...) style macros below wrap them */
+rch_val rch_v1_binop(rch_builder *b, rch_op op, rch_type t, rch_val x, rch_val y);
+rch_val rch_v1_unop(rch_builder *b, rch_op op, rch_type t, rch_val x);
+rch_val rch_v1_conv(rch_builder *b, rch_op op, rch_type dst, rch_val x);
+rch_val rch_v1_iconst(rch_builder *b, rch_type t, int64_t v);
+rch_val rch_v1_fconst_bits(rch_builder *b, rch_type t, uint64_t bits);
+rch_val rch_v1_fconst(rch_builder *b, rch_type t, double v);
+rch_val rch_v1_select(rch_builder *b, rch_type t, rch_val cond, rch_val x, rch_val y);
+rch_val rch_v1_load(rch_builder *b, rch_type t, rch_val addr, unsigned align);
+void rch_v1_store(rch_builder *b, rch_type t, rch_val addr, rch_val v, unsigned align);
+rch_val rch_v1_slotaddr(rch_builder *b, uint32_t slot);
+rch_val rch_v1_globaladdr(rch_builder *b, rch_sym s);
+void rch_v1_memcpy(rch_builder *b, rch_val dst, rch_val src, rch_val len);
+void rch_v1_memset(rch_builder *b, rch_val dst, rch_val byte, rch_val len);
+rch_val rch_v1_ptradd(rch_builder *b, rch_val p, rch_val off);
+rch_val rch_v1_call(rch_builder *b, uint32_t funcidx, const rch_val *args, size_t nargs);
+rch_val rch_v1_call_indirect(rch_builder *b, rch_val fnptr, rch_sig sig, const rch_val *args,
+                             size_t nargs);
+void rch_v1_br(rch_builder *b, rch_block *to, const rch_val *args, size_t nargs);
+void rch_v1_brif(rch_builder *b, rch_val cond, rch_block *t, const rch_val *targs, size_t ntargs,
+                 rch_block *f, const rch_val *fargs, size_t nfargs);
+void rch_v1_switch(rch_builder *b, rch_type t, rch_val cond, rch_block *dflt, const rch_val *dargs,
+                   size_t ndargs, size_t ncases, const uint64_t *values, rch_block *const *targets,
+                   const rch_val *const *cargs, const size_t *ncargs);
+void rch_v1_ret(rch_builder *b, rch_val v); /* RCH_NOVAL for `ret` without a value */
+void rch_v1_unreachable(rch_builder *b);
+void rch_v1_trap(rch_builder *b, uint32_t code);
+rch_val rch_v1_ovf(rch_builder *b, rch_op op, rch_type t, rch_val x, rch_val y);
+rch_val rch_v1_aload(rch_builder *b, rch_type t, rch_val addr);
+void rch_v1_astore(rch_builder *b, rch_type t, rch_val addr, rch_val v);
+rch_val rch_v1_armw(rch_builder *b, rch_op op, rch_type t, rch_val addr, rch_val v);
+rch_val rch_v1_acas(rch_builder *b, rch_type t, rch_val addr, rch_val expected, rch_val desired);
+void rch_v1_fence(rch_builder *b);
+
+#define rch_add(b, t, x, y) rch_binop((b), RCH_OP_ADD, (t), (x), (y))
+#define rch_sub(b, t, x, y) rch_binop((b), RCH_OP_SUB, (t), (x), (y))
+#define rch_mul(b, t, x, y) rch_binop((b), RCH_OP_MUL, (t), (x), (y))
+#define rch_udiv(b, t, x, y) rch_binop((b), RCH_OP_UDIV, (t), (x), (y))
+#define rch_sdiv(b, t, x, y) rch_binop((b), RCH_OP_SDIV, (t), (x), (y))
+#define rch_urem(b, t, x, y) rch_binop((b), RCH_OP_UREM, (t), (x), (y))
+#define rch_srem(b, t, x, y) rch_binop((b), RCH_OP_SREM, (t), (x), (y))
+#define rch_and(b, t, x, y) rch_binop((b), RCH_OP_AND, (t), (x), (y))
+#define rch_or(b, t, x, y) rch_binop((b), RCH_OP_OR, (t), (x), (y))
+#define rch_xor(b, t, x, y) rch_binop((b), RCH_OP_XOR, (t), (x), (y))
+#define rch_shl(b, t, x, y) rch_binop((b), RCH_OP_SHL, (t), (x), (y))
+#define rch_lshr(b, t, x, y) rch_binop((b), RCH_OP_LSHR, (t), (x), (y))
+#define rch_ashr(b, t, x, y) rch_binop((b), RCH_OP_ASHR, (t), (x), (y))
+#define rch_neg(b, t, x) rch_unop((b), RCH_OP_NEG, (t), (x))
+#define rch_not(b, t, x) rch_unop((b), RCH_OP_NOT, (t), (x))
+#define rch_eq(b, t, x, y) rch_binop((b), RCH_OP_EQ, (t), (x), (y))
+#define rch_ne(b, t, x, y) rch_binop((b), RCH_OP_NE, (t), (x), (y))
+#define rch_ult(b, t, x, y) rch_binop((b), RCH_OP_ULT, (t), (x), (y))
+#define rch_ule(b, t, x, y) rch_binop((b), RCH_OP_ULE, (t), (x), (y))
+#define rch_slt(b, t, x, y) rch_binop((b), RCH_OP_SLT, (t), (x), (y))
+#define rch_sle(b, t, x, y) rch_binop((b), RCH_OP_SLE, (t), (x), (y))
+#define rch_fadd(b, t, x, y) rch_binop((b), RCH_OP_FADD, (t), (x), (y))
+#define rch_fsub(b, t, x, y) rch_binop((b), RCH_OP_FSUB, (t), (x), (y))
+#define rch_fmul(b, t, x, y) rch_binop((b), RCH_OP_FMUL, (t), (x), (y))
+#define rch_fdiv(b, t, x, y) rch_binop((b), RCH_OP_FDIV, (t), (x), (y))
+#define rch_fneg(b, t, x) rch_unop((b), RCH_OP_FNEG, (t), (x))
+#define rch_zext(b, dst, x) rch_conv((b), RCH_OP_ZEXT, (dst), (x))
+#define rch_sext(b, dst, x) rch_conv((b), RCH_OP_SEXT, (dst), (x))
+#define rch_trunc(b, dst, x) rch_conv((b), RCH_OP_TRUNC, (dst), (x))
+
+/* --------------------------------------------------------- verifier */
+
+#define RCH_VERIFY_FULL 0u
+#define RCH_VERIFY_STRICT 1u /* warnings become errors */
+
+/* Returns RCH_OK when no error was found. Warnings alone do not fail unless
+ * RCH_VERIFY_STRICT is set. *out receives all diagnostics (may be NULL). */
+rch_status rch_v1_verify(rch_module *m, unsigned flags, rch_diag_list **out);
+
+/* ------------------------------------------- target, pipeline, compile */
+
+rch_target *rch_v1_target_get(const char *name);
+const char *rch_v1_target_name(const rch_target *t);
+
+rch_pipeline *rch_v1_pipeline_parse(const char *spec); /* "FULL@1.0", "FAST", "O0", "FULL+" */
+void rch_v1_pipeline_free(rch_pipeline *p);
+void rch_v1_pipeline_set_verify_each(rch_pipeline *p, int on);
+
+#define RCH_RA_FAST 0
+#define RCH_RA_QUALITY 1
+
+#define RCH_OPT_PIC 0x1u
+#define RCH_OPT_NO_FRAME_POINTER 0x2u
+#define RCH_OPT_RED_ZONE 0x4u
+#define RCH_OPT_DEBUG_DWARF 0x8u
+#define RCH_OPT_DEBUG_CODEVIEW 0x10u
+#define RCH_OPT_VERIFY_RA 0x20u
+
+rch_status rch_v1_compile(rch_module *m, const rch_target *t, const rch_pipeline *p, int ra_mode,
+                          rch_obj **out);
+rch_status rch_v1_compile_ex(rch_module *m, const rch_target *t, const rch_pipeline *p, int ra_mode,
+                             unsigned options, rch_obj **out, rch_diag_list **diags);
+rch_status rch_v1_obj_write(const rch_obj *o, rch_write_cb cb, void *ctx);
+void rch_v1_obj_free(rch_obj *o);
+
+/* Optimization only (module is rewritten in place). */
+rch_status rch_v1_optimize(rch_module *m, const rch_pipeline *p, rch_diag_list **diags);
+
+/* ------------------------------------------------- reference interpreter */
+
+typedef enum rch_run_kind { RCH_RUN_OK = 0, RCH_RUN_TRAP = 1, RCH_RUN_UB = 2, RCH_RUN_TIMEOUT = 3 } rch_run_kind;
+
+typedef struct rch_run_result {
+  rch_run_kind kind;
+  uint64_t value;      /* OK: return value bits (0 for void) */
+  uint32_t trap_code;  /* TRAP */
+  char reason[96];     /* UB / TIMEOUT description */
+  uint64_t steps;
+} rch_run_result;
+
+typedef uint64_t (*rch_extern_fn)(void *ctx, const uint64_t *args, size_t nargs);
+
+rch_interp *rch_v1_interp_new(const rch_module *m);
+void rch_v1_interp_free(rch_interp *it);
+void rch_v1_interp_set_fuel(rch_interp *it, uint64_t fuel);
+void rch_v1_interp_set_extern(rch_interp *it, const char *name, rch_extern_fn fn, void *ctx);
+rch_status rch_v1_interp_run(rch_interp *it, const char *func, const uint64_t *args, size_t nargs,
+                             rch_run_result *res);
+
+/* ----------------------------------------------------------------- JIT */
+
+rch_jit *rch_v1_jit_new(const rch_host_t *host, const rch_target *t);
+rch_status rch_v1_jit_add(rch_jit *j, rch_module *m);
+void *rch_v1_jit_lookup(rch_jit *j, const char *name);
+void rch_v1_jit_free(rch_jit *j);
+
+/* ------------------------------------------------ plain-name aliases
+ * (generated by tools/genaliases.sh -- do not edit by hand)             */
+/* BEGIN-ALIASES */
+#define rch_ rch_v1_
+#define rch_acas rch_v1_acas
+#define rch_aload rch_v1_aload
+#define rch_armw rch_v1_armw
+#define rch_astore rch_v1_astore
+#define rch_binop rch_v1_binop
+#define rch_block_arg rch_v1_block_arg
+#define rch_block_new rch_v1_block_new
+#define rch_block_set_label rch_v1_block_set_label
+#define rch_br rch_v1_br
+#define rch_brif rch_v1_brif
+#define rch_builder_at rch_v1_builder_at
+#define rch_call rch_v1_call
+#define rch_call_indirect rch_v1_call_indirect
+#define rch_compile rch_v1_compile
+#define rch_compile_ex rch_v1_compile_ex
+#define rch_conv rch_v1_conv
+#define rch_diag_block rch_v1_diag_block
+#define rch_diag_code rch_v1_diag_code
+#define rch_diag_col rch_v1_diag_col
+#define rch_diag_count rch_v1_diag_count
+#define rch_diag_errors rch_v1_diag_errors
+#define rch_diag_free rch_v1_diag_free
+#define rch_diag_func rch_v1_diag_func
+#define rch_diag_inst rch_v1_diag_inst
+#define rch_diag_line rch_v1_diag_line
+#define rch_diag_message rch_v1_diag_message
+#define rch_diag_severity rch_v1_diag_severity
+#define rch_fconst rch_v1_fconst
+#define rch_fconst_bits rch_v1_fconst_bits
+#define rch_fence rch_v1_fence
+#define rch_func_at rch_v1_func_at
+#define rch_func_count rch_v1_func_count
+#define rch_func_find rch_v1_func_find
+#define rch_func_index rch_v1_func_index
+#define rch_func_name rch_v1_func_name
+#define rch_func_new rch_v1_func_new
+#define rch_func_set_attrs rch_v1_func_set_attrs
+#define rch_func_slot_new rch_v1_func_slot_new
+#define rch_global_add_reloc rch_v1_global_add_reloc
+#define rch_global_new rch_v1_global_new
+#define rch_global_set_attrs rch_v1_global_set_attrs
+#define rch_global_set_init rch_v1_global_set_init
+#define rch_global_set_section rch_v1_global_set_section
+#define rch_global_set_tls rch_v1_global_set_tls
+#define rch_globaladdr rch_v1_globaladdr
+#define rch_host_default rch_v1_host_default
+#define rch_iconst rch_v1_iconst
+#define rch_interp_free rch_v1_interp_free
+#define rch_interp_new rch_v1_interp_new
+#define rch_interp_run rch_v1_interp_run
+#define rch_interp_set_extern rch_v1_interp_set_extern
+#define rch_interp_set_fuel rch_v1_interp_set_fuel
+#define rch_jit_add rch_v1_jit_add
+#define rch_jit_free rch_v1_jit_free
+#define rch_jit_lookup rch_v1_jit_lookup
+#define rch_jit_new rch_v1_jit_new
+#define rch_load rch_v1_load
+#define rch_memcpy rch_v1_memcpy
+#define rch_memset rch_v1_memset
+#define rch_module_free rch_v1_module_free
+#define rch_module_load rch_v1_module_load
+#define rch_module_load_ex rch_v1_module_load_ex
+#define rch_module_new rch_v1_module_new
+#define rch_module_optional_exts rch_v1_module_optional_exts
+#define rch_module_required_exts rch_v1_module_required_exts
+#define rch_module_set_exts rch_v1_module_set_exts
+#define rch_module_write rch_v1_module_write
+#define rch_obj_free rch_v1_obj_free
+#define rch_obj_write rch_v1_obj_write
+#define rch_optimize rch_v1_optimize
+#define rch_ovf rch_v1_ovf
+#define rch_pipeline_free rch_v1_pipeline_free
+#define rch_pipeline_parse rch_v1_pipeline_parse
+#define rch_pipeline_set_verify_each rch_v1_pipeline_set_verify_each
+#define rch_ptradd rch_v1_ptradd
+#define rch_ret rch_v1_ret
+#define rch_select rch_v1_select
+#define rch_sig_new rch_v1_sig_new
+#define rch_slotaddr rch_v1_slotaddr
+#define rch_store rch_v1_store
+#define rch_switch rch_v1_switch
+#define rch_sym_func rch_v1_sym_func
+#define rch_sym_global rch_v1_sym_global
+#define rch_target_get rch_v1_target_get
+#define rch_target_name rch_v1_target_name
+#define rch_text_parse rch_v1_text_parse
+#define rch_text_print rch_v1_text_print
+#define rch_trap rch_v1_trap
+#define rch_unop rch_v1_unop
+#define rch_unreachable rch_v1_unreachable
+#define rch_value_set_name rch_v1_value_set_name
+#define rch_verify rch_v1_verify
+/* END-ALIASES */
+
+#ifdef __cplusplus
+}
+#endif
+
+#endif /* RAICHO_H */
