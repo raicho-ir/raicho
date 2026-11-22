@@ -1,0 +1,11 @@
+func @helper(i64) -> i64 cc=c {
+entry(%x: i64):
+  %r = call @priv(%x)
+  %s = mul.i64 %r, 10
+  ret %s
+}
+func @priv(i64) -> i64 cc=c link=internal {
+entry(%x: i64):
+  %r = add.i64 %x, 100
+  ret %r
+}

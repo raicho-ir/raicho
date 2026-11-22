@@ -1,0 +1,19 @@
+global @counter: [8 x i8] align=8 = bytes("0500000000000000")
+func @helper(i64) -> i64 cc=c link=extern_decl
+func @get() -> i64 cc=c {
+entry():
+  %g = globaladdr @counter
+  %v = load.i64 %g
+  %r = call @helper(%v)
+  ret %r
+}
+func @priv(i64) -> i64 cc=c link=internal {
+entry(%x: i64):
+  %r = add.i64 %x, 1
+  ret %r
+}
+func @pa(i64) -> i64 cc=c {
+entry(%x: i64):
+  %r = call @priv(%x)
+  ret %r
+}

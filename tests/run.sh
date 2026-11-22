@@ -32,6 +32,14 @@ for f in tests/bad/*.rcht; do
   [ $? -ne 0 ] && echo "$out" | grep -q " $code" || bad "$f: expected $code, got: $out"
 done
 
+# module linker: strong/weak resolution, internal renaming, duplicate detection
+n=$((n+1))
+T2=$T/link
+$B link tests/link/a.rcht tests/link/b.rcht -o $T2.rchb 2>/dev/null && $B verify $T2.rchb >/dev/null 2>&1 \
+  && [ "$($B run $T2.rchb -f get)" = "ok 1050" ] && [ "$($B run $T2.rchb -f pa 1)" = "ok 2" ] || bad "link a+b"
+n=$((n+1))
+$B link tests/link/b.rcht tests/link/b.rcht -o $T2.x 2>&1 | grep -q L0001 || bad "link duplicate definition not reported"
+
 rm -rf $T
 echo "$n test files, $fail failures"
 [ $fail -eq 0 ]

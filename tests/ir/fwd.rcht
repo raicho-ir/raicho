@@ -1,0 +1,18 @@
+; expect: main => 41
+; forward calls: the callee is defined after its caller (binary loader regression)
+func @main() -> i32 cc=c {
+entry():
+  %a = call @later(5)
+  %b = call @later2(%a)
+  ret %b
+}
+func @later(i32) -> i32 cc=c {
+entry(%x: i32):
+  %r = mul.i32 %x, 4
+  ret %r
+}
+func @later2(i32) -> i32 cc=c {
+entry(%x: i32):
+  %r = add.i32 %x, 21
+  ret %r
+}

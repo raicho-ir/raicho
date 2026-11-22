@@ -478,6 +478,27 @@ rch_module *rch_binary_load(const rch_host_t *host, const void *bytes, size_t le
   /* In the writer, symbol indices 0..nfunc-1 are function names and the next nglob are global names;
    * globals record their own name symbol as nfunc+i, which is what we validated above. */
 
+  /* pre-pass: create every function first, so that a call to a function defined later in the
+   * file can already see its signature (whether a call has a result depends on it) */
+  {
+    rd pr = sr;
+    for (fi = 0; fi < nfunc; fi++) {
+      uint32_t namesym = r32(&pr), sig = r32(&pr);
+      uint32_t vis = r8(&pr), link = r8(&pr), dll = r8(&pr), pad = r8(&pr);
+      uint32_t fflags = r32(&pr), nslots = r32(&pr), nblk;
+      rch_func *pf;
+      if (pr.bad || pad) { VERR("V0007", "function record truncated"); goto fail; }
+      if (namesym >= nsym || sig >= nsig) { VERR("V0007", "function %u: symbol or signature out of range", (unsigned)fi); goto fail; }
+      pf = rch_func_create(m, symname[namesym], sig);
+      pf->vis = (uint8_t)vis; pf->link = (uint8_t)link; pf->dll = (uint8_t)dll; pf->fflags = fflags;
+      if ((uint64_t)nslots * 12 > pr.n - pr.pos) { VERR("V0007", "slot table out of range"); goto fail; }
+      pr.pos += (size_t)nslots * 12;
+      nblk = r32(&pr);
+      if ((uint64_t)nblk * 16 > pr.n - pr.pos) { VERR("V0007", "block table out of range"); goto fail; }
+      pr.pos += (size_t)nblk * 16;
+    }
+  }
+
   /* functions */
   for (fi = 0; fi < nfunc; fi++) {
     uint32_t namesym = r32(&sr), sig = r32(&sr);
@@ -491,8 +512,8 @@ rch_module *rch_binary_load(const rch_host_t *host, const void *bytes, size_t le
     if (sr.bad) { VERR("V0007", "function record truncated"); goto fail; }
     if (pad) { VERR("V0004", "reserved byte of function %u is not zero", (unsigned)fi); goto fail; }
     if (namesym >= nsym || sig >= nsig) { VERR("V0007", "function %u: symbol or signature out of range", (unsigned)fi); goto fail; }
-    f = rch_func_create(m, symname[namesym], sig);
-    f->vis = (uint8_t)vis; f->link = (uint8_t)link; f->dll = (uint8_t)dll; f->fflags = fflags;
+    f = m->funcs[fi];
+    (void)vis; (void)link; (void)dll; (void)fflags;
     if ((uint64_t)nslots * 12 > sr.n - sr.pos) { VERR("V0007", "slot table out of range"); goto fail; }
     for (j = 0; j < nslots; j++) {
       uint64_t sz = r64(&sr);

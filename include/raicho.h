@@ -78,7 +78,8 @@ typedef enum rch_status {
   RCH_ERR_RA = 8,
   RCH_ERR_OBJ = 9,
   RCH_ERR_HOST = 10,
-  RCH_ERR_IO = 11
+  RCH_ERR_IO = 11,
+  RCH_ERR_LINK = 12
 } rch_status;
 
 /* Trap codes used by implicit traps (explicit `trap N` uses N). */
@@ -313,6 +314,12 @@ void rch_v1_fence(rch_builder *b);
  * RCH_VERIFY_STRICT is set. *out receives all diagnostics (may be NULL). */
 rch_status rch_v1_verify(rch_module *m, unsigned flags, rch_diag_list **out);
 
+/* Merge modules into one (symbol resolution by name: strong beats weak, two
+ * strong definitions are an error, internal symbols are renamed on clash,
+ * extern declarations bind to definitions from any input). The inputs are
+ * not modified. */
+rch_status rch_v1_link_modules(rch_module *const *mods, size_t n, rch_module **out, rch_diag_list **diags);
+
 /* ------------------------------------------- target, pipeline, compile */
 
 rch_target *rch_v1_target_get(const char *name);
@@ -432,6 +439,7 @@ void rch_v1_jit_free(rch_jit *j);
 #define rch_jit_free rch_v1_jit_free
 #define rch_jit_lookup rch_v1_jit_lookup
 #define rch_jit_new rch_v1_jit_new
+#define rch_link_modules rch_v1_link_modules
 #define rch_load rch_v1_load
 #define rch_memcpy rch_v1_memcpy
 #define rch_memset rch_v1_memset
