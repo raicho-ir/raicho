@@ -26,6 +26,7 @@ void rch_pass_blockplace(rch_opt_ctx *, rch_func *);
 void rch_opt_replace_uses(rch_func *f, uint32_t from, uint32_t to);
 void rch_opt_localize_args(rch_func *f);  /* restore the block-argument scoping rule (V0303) */
 void rch_opt_remove_block(rch_func *f, uint32_t idx);
+bool rch_fold_bin(unsigned op, unsigned t, uint64_t a, uint64_t b, uint64_t *out); /* constant folding of BIN/CMP/OVF */
 int rch_pipeline_count(const rch_pipeline *p);
 const char *rch_pipeline_pass(const rch_pipeline *p, int i);
 bool rch_pipeline_is_o0(const rch_pipeline *p);

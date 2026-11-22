@@ -28,7 +28,7 @@ static bool fold_ovf(unsigned op, unsigned bits, uint64_t a, uint64_t b) {
 }
 
 /* try to fold a binary op on two constants */
-static bool fold_bin(unsigned op, unsigned t, uint64_t a, uint64_t b, uint64_t *out) {
+bool rch_fold_bin(unsigned op, unsigned t, uint64_t a, uint64_t b, uint64_t *out) {
   unsigned bits = rch_type_bits(t);
   uint64_t m = rch_type_mask(t);
   int64_t sa = rch_sext_bits(a, bits), sb = rch_sext_bits(b, bits);
@@ -94,7 +94,7 @@ static int simplify(sctx *s, rch_ins *in, uint32_t *rv, rch_block *b, uint32_t *
     if (oi->cls == CL_CMP && !rch_type_is_int(t)) goto cmp_same_only;
     ca = s->isc[a]; cb = s->isc[c2];
     if (ca && cb) {
-      if (fold_bin(in->op, t, s->cv[a], s->cv[c2], &out)) {
+      if (rch_fold_bin(in->op, t, s->cv[a], s->cv[c2], &out)) {
         to_iconst(s, in, (oi->cls == CL_BIN) ? t : RCH_I8, out);
         return 1;
       }

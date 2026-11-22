@@ -20,6 +20,7 @@ raicho opt    in -P FULL -o out       presets: O0 FAST FULL FULL+ FULL@1.0
 raicho run    in -f func [args...]    reference interpreter
 raicho jit    in -f func [args...]    compile in memory and call (x86-64 Linux)
 raicho cc     in -P FULL -o out.o     ELF64 relocatable object (x86-64 Linux)
+raicho link   a b ... -o out          merge modules into one
 ```
 
 Input format (text or binary) is detected from the file contents.
@@ -32,13 +33,14 @@ Input format (text or binary) is detected from the file contents.
 | Verifier (L0-L3 error codes, resource limits, warnings) | done |
 | Reference interpreter (traps, UB detection, fuel) | done, single-threaded |
 | Optimiser: simplifycfg, dce, instsimplify, mem2reg, gvn, licm, inline, critedge, blockplace | done |
-| Loop unrolling | stub (pass exists, does nothing) |
+| Loop unrolling (FULL+): complete unrolling of constant-trip loops of two shapes (self loop, header+body) | done |
 | x86-64 backend, System V ABI, PIC (GOT/PLT relocations) | done; partial register assignment (see below) |
 | ELF64 writer, `.eh_frame` | done; unwinding through generated frames is tested |
 | JIT | done (x86-64 Linux); no unwind registration |
 | COFF writer, Windows/macOS hosts, AArch64 backend | not implemented |
 | RSL / BURS instruction selection generator, linear-scan register allocation | not implemented (only the simple assignment below) |
-| DWARF / CodeView debug output, `rch_link` module linker | not implemented |
+| Module linker (`raicho link`) | done |
+| DWARF / CodeView debug output | not implemented |
 | Thread-local globals, stack slot alignment above 16, Win64 calling convention | rejected with a diagnostic |
 
 ### Backend design
@@ -66,7 +68,7 @@ linear-scan allocator is the main missing piece.
   checks floating-point and many-argument calling conventions, and unwinds through generated frames.
 * `tests/jit.sh` - JIT results against the interpreter.
 
-`tests/fuzz.sh [COUNT] [FIRST_SEED]` (needs python3) differentially fuzzes random modules across
+`tests/fuzz.sh [COUNT] [FIRST_SEED]` (needs python3) differentially fuzzes random modules and counted loops across
 the interpreter, all presets and native code. It is not part of `make check`.
 
 ## Layout

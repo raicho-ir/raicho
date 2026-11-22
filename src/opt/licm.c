@@ -191,6 +191,3 @@ void rch_pass_licm(rch_opt_ctx *ctx, rch_func *f) {
   rch_host_free(h, headers, f->nblocks * sizeof(rch_block *), 8);
 }
 
-/* complete unrolling of small constant-trip loops is optional (FULL+); not implemented in 1.0-draft:
- * the pass exists so that FULL+ pipelines resolve, and leaves the function unchanged. */
-void rch_pass_unroll(rch_opt_ctx *ctx, rch_func *f) { (void)ctx; (void)f; }

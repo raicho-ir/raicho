@@ -1,0 +1,13 @@
+; expect: self 2 => 162
+; self-loop with a constant trip count
+func @self(i32) -> i32 cc=c {
+entry(%x: i32):
+  br l(0, %x)
+l(%i: i32, %v: i32):
+  %w = mul.i32 %v, 3
+  %i2 = add.i32 %i, 1
+  %c = ult.i32 %i2, 4
+  brif %c, l(%i2, %w), done(%w)
+done(%r: i32):
+  ret %r
+}

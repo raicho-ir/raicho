@@ -1,0 +1,17 @@
+; expect: main 3 => 55
+; counted loops with constant bounds: FULL+ must unroll them without changing results
+func @main(i32) -> i32 cc=c {
+entry(%k: i32):
+  br head(0, 1, %k)
+head(%acc: i32, %i: i32, %kk: i32):
+  %c = ult.i32 10, %i
+  brif %c, exit(%acc, %kk), body(%acc, %i, %kk)
+body(%a: i32, %j: i32, %q: i32):
+  %a2 = add.i32 %a, %j
+  %j2 = add.i32 %j, 1
+  br head(%a2, %j2, %q)
+exit(%r: i32, %z: i32):
+  %s = mul.i32 %z, 0
+  %t = add.i32 %r, %s
+  ret %t
+}
