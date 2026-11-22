@@ -1,0 +1,310 @@
+/* mem2reg.c - promote non-escaping stack slots to SSA values (block arguments).
+ * Phi placement uses iterated dominance frontiers; renaming walks the dominator tree. */
+#include "opt.h"
+
+typedef struct phi { uint32_t slot, arg; } phi;
+typedef struct phis { phi *v; uint32_t n, cap; } phis;
+typedef struct undo { uint32_t slot, old; } undo;
+
+typedef struct m2r {
+  rch_func *f;
+  const rch_host_t *h;
+  rch_cfg *g;
+  uint32_t *slotof;   /* value -> slot (for slotaddr results) */
+  uint8_t *ok;        /* per slot: promotable */
+  uint8_t *ty;        /* per slot: access type */
+  uint32_t *cur;      /* per slot: current value */
+  uint32_t *undef;    /* per slot: lazily created zero constant */
+  uint32_t *repl;     /* removed load result -> replacement */
+  phis *ph;           /* per block */
+  uint32_t *child_head, *child_next;
+  undo *ulog;
+  size_t nundo, capundo;
+  uint32_t nv0;
+} m2r;
+
+typedef struct esc_ctx { m2r *c; const rch_ins *in; rch_ins *mut; bool reachable; } esc_ctx;
+
+static void esc_fn(void *p, uint32_t *v) {
+  esc_ctx *e = p;
+  uint32_t s;
+  const rch_opinfo *oi = rch_opinfo_get(e->in->op);
+  if (*v >= e->c->nv0 || (s = e->c->slotof[*v]) == CFG_NONE) return;
+  if ((oi->cls == CL_LOAD || oi->cls == CL_STORE) && v == &e->mut->a && !(e->in->flags & RCH_FLAG_VOLATILE) && e->reachable) {
+    if (e->c->ty[s] == 0) e->c->ty[s] = e->in->type;
+    else if (e->c->ty[s] != e->in->type) e->c->ok[s] = 0;
+    return;
+  }
+  e->c->ok[s] = 0;
+}
+
+static uint32_t undef_for(m2r *c, uint32_t slot) {
+  if (c->undef[slot] == CFG_NONE) {
+    rch_func *f = c->f;
+    rch_ins z;
+    unsigned t = c->ty[slot];
+    memset(&z, 0, sizeof z);
+    z.res = rch_func_newval(f, t);
+    if (rch_type_is_float(t)) z.op = RCH_OP_FCONST; else z.op = RCH_OP_ICONST;
+    z.type = (uint8_t)t;
+    rch_block_insert(f->blocks[0], 0, &z); /* the entry block dominates everything */
+    c->undef[slot] = z.res;
+  }
+  return c->undef[slot];
+}
+
+static uint32_t value_of(m2r *c, uint32_t slot) {
+  uint32_t v = c->cur[slot];
+  return v == CFG_NONE ? undef_for(c, slot) : v;
+}
+
+static uint32_t resolve(const m2r *c, uint32_t v) {
+  while (v < c->nv0 && c->repl[v] != CFG_NONE) v = c->repl[v];
+  return v;
+}
+
+static void push_undo(m2r *c, uint32_t slot) {
+  if (c->nundo >= c->capundo) {
+    size_t nc = c->capundo ? c->capundo * 2 : 256;
+    undo *n = rch_host_alloc(c->h, nc * sizeof(undo), 8);
+    if (c->nundo) memcpy(n, c->ulog, c->nundo * sizeof(undo));
+    rch_host_free(c->h, c->ulog, c->capundo * sizeof(undo), 8);
+    c->ulog = n;
+    c->capundo = nc;
+  }
+  c->ulog[c->nundo].slot = slot;
+  c->ulog[c->nundo].old = c->cur[slot];
+  c->nundo++;
+}
+
+static void visit(m2r *c, uint32_t bi) {
+  rch_func *f = c->f;
+  rch_block *b = f->blocks[bi];
+  size_t mark = c->nundo;
+  uint32_t j, w = 0, k;
+  for (k = 0; k < c->ph[bi].n; k++) {
+    push_undo(c, c->ph[bi].v[k].slot);
+    c->cur[c->ph[bi].v[k].slot] = c->ph[bi].v[k].arg;
+  }
+  for (j = 0; j < b->nins; j++) {
+    rch_ins *in = &b->ins[j];
+    bool drop = false;
+    if (in->op == RCH_OP_LOAD && in->a < c->nv0 && c->slotof[in->a] != CFG_NONE && c->ok[c->slotof[in->a]]) {
+      uint32_t s = c->slotof[in->a];
+      c->repl[in->res] = value_of(c, s);
+      drop = true;
+    } else if (in->op == RCH_OP_STORE && in->a < c->nv0 && c->slotof[in->a] != CFG_NONE && c->ok[c->slotof[in->a]]) {
+      uint32_t s = c->slotof[in->a];
+      push_undo(c, s);
+      c->cur[s] = resolve(c, in->b);
+      drop = true;
+    }
+    if (!drop) { if (w != j) b->ins[w] = b->ins[j]; w++; }
+  }
+  b->nins = w;
+  if (w) {
+    rch_ins *t = &b->ins[w - 1];
+    uint32_t e;
+    for (e = 0; e < t->nedges; e++) {
+      rch_edge *ed = &t->edges[e];
+      uint32_t ti = ed->to->scratch, np = c->ph[ti].n, q;
+      if (!np) continue;
+      {
+        uint32_t *na = rch_arena_alloc(&f->m->arena, (ed->nargs + np) * 4, 4);
+        memcpy(na, ed->args, ed->nargs * 4);
+        for (q = 0; q < np; q++) na[ed->nargs + q] = value_of(c, c->ph[ti].v[q].slot);
+        ed->args = na;
+        ed->nargs += np;
+      }
+    }
+  }
+  for (k = c->child_head[bi]; k != CFG_NONE; k = c->child_next[k]) visit(c, k);
+  while (c->nundo > mark) {
+    c->nundo--;
+    c->cur[c->ulog[c->nundo].slot] = c->ulog[c->nundo].old;
+  }
+}
+
+typedef struct apply_ctx { const m2r *c; } apply_ctx;
+static void apply_fn(void *p, uint32_t *v) { *v = resolve(((apply_ctx *)p)->c, *v); }
+
+void rch_pass_mem2reg(rch_opt_ctx *ctx, rch_func *f) {
+  m2r c;
+  const rch_host_t *h = f->m->host;
+  size_t bi, j, ns = f->nslots, nb;
+  uint32_t k, s;
+  bool any = false;
+  esc_ctx ec;
+  if (!f->nblocks || !ns) return;
+  memset(&c, 0, sizeof c);
+  c.f = f; c.h = h; c.nv0 = f->nvals;
+  c.g = rch_cfg_build(f);
+  nb = f->nblocks;
+  c.slotof = rch_host_alloc(h, (f->nvals + 1) * 4, 8);
+  for (k = 0; k <= f->nvals; k++) c.slotof[k] = CFG_NONE;
+  c.ok = rch_host_alloc(h, ns + 1, 1);
+  c.ty = rch_host_alloc(h, ns + 1, 1);
+  memset(c.ok, 1, ns);
+  /* find slotaddr values */
+  for (bi = 0; bi < nb; bi++)
+    for (j = 0; j < f->blocks[bi]->nins; j++) {
+      rch_ins *in = &f->blocks[bi]->ins[j];
+      if (in->op == RCH_OP_SLOTADDR && in->a < ns) c.slotof[in->res] = in->a;
+    }
+  ec.c = &c;
+  for (bi = 0; bi < nb; bi++) {
+    ec.reachable = rch_cfg_reachable(c.g, (uint32_t)bi);
+    for (j = 0; j < f->blocks[bi]->nins; j++) {
+      rch_ins *in = &f->blocks[bi]->ins[j];
+      if (in->op == RCH_OP_SLOTADDR) continue;
+      ec.in = in; ec.mut = in;
+      rch_ins_foreach_use(in, esc_fn, &ec);
+    }
+  }
+  for (s = 0; s < ns; s++)
+    if (c.ok[s] && (c.ty[s] == 0 || rch_type_bytes(c.ty[s]) > f->slots[s].size)) c.ok[s] = 0; /* unused or oversized access */
+  for (s = 0; s < ns; s++) if (c.ok[s]) any = true;
+  if (!any) goto out;
+
+  {
+    /* dominance frontiers */
+    uint32_t **df = rch_host_alloc(h, nb * sizeof(uint32_t *), 8);
+    uint32_t *dfn = rch_host_alloc(h, nb * 4, 8), *dfc = rch_host_alloc(h, nb * 4, 8);
+    uint32_t *stamp = rch_host_alloc(h, nb * 4, 8), *hasphi = rch_host_alloc(h, nb * 4, 8), *work = rch_host_alloc(h, (nb + 1) * 4, 8);
+    uint32_t cs = 0, i2;
+    c.ph = rch_host_alloc(h, nb * sizeof(phis), 8);
+    c.cur = rch_host_alloc(h, (ns + 1) * 4, 8);
+    c.undef = rch_host_alloc(h, (ns + 1) * 4, 8);
+    c.repl = rch_host_alloc(h, (f->nvals + 1) * 4, 8);
+    c.child_head = rch_host_alloc(h, nb * 4, 8);
+    c.child_next = rch_host_alloc(h, nb * 4, 8);
+    for (k = 0; k <= f->nvals; k++) c.repl[k] = CFG_NONE;
+    for (s = 0; s < ns; s++) { c.cur[s] = CFG_NONE; c.undef[s] = CFG_NONE; }
+    for (i2 = 0; i2 < nb; i2++) { c.child_head[i2] = CFG_NONE; c.child_next[i2] = CFG_NONE; }
+    for (i2 = c.g->nrpo; i2-- > 1;) {
+      uint32_t bb = c.g->rpo[i2], p = c.g->idom[bb];
+      c.child_next[bb] = c.child_head[p];
+      c.child_head[p] = bb;
+    }
+    for (i2 = 0; i2 < nb; i2++) {
+      uint32_t np = c.g->npred[i2];
+      if (np < 2 || !rch_cfg_reachable(c.g, i2)) continue;
+      for (k = c.g->pred_off[i2]; k < c.g->pred_off[i2 + 1]; k++) {
+        uint32_t runner = c.g->pred[k];
+        if (!rch_cfg_reachable(c.g, runner)) continue;
+        while (runner != c.g->idom[i2]) {
+          if (dfn[runner] == 0 || df[runner][dfn[runner] - 1] != i2) {
+            if (dfn[runner] == dfc[runner]) {
+              uint32_t nc2 = dfc[runner] ? dfc[runner] * 2 : 4;
+              uint32_t *n2 = rch_host_alloc(h, nc2 * 4, 8);
+              if (dfn[runner]) memcpy(n2, df[runner], dfn[runner] * 4);
+              rch_host_free(h, df[runner], dfc[runner] * 4, 8);
+              df[runner] = n2;
+              dfc[runner] = nc2;
+            }
+            df[runner][dfn[runner]++] = i2;
+          }
+          runner = c.g->idom[runner];
+        }
+      }
+    }
+    /* phi placement per promotable slot */
+    for (s = 0; s < ns; s++) {
+      uint32_t nw = 0, w2;
+      if (!c.ok[s]) continue;
+      cs++;
+      for (bi = 0; bi < nb; bi++) {
+        bool def = false;
+        for (j = 0; j < f->blocks[bi]->nins && !def; j++) {
+          const rch_ins *in = &f->blocks[bi]->ins[j];
+          if (in->op == RCH_OP_STORE && in->a < c.nv0 && c.slotof[in->a] == s) def = true;
+        }
+        if (def && rch_cfg_reachable(c.g, (uint32_t)bi)) { work[nw++] = (uint32_t)bi; stamp[bi] = cs * 2; }
+      }
+      for (w2 = 0; w2 < nw; w2++) {
+        uint32_t x = work[w2];
+        for (k = 0; k < dfn[x]; k++) {
+          uint32_t y = df[x][k];
+          if (hasphi[y] == cs) continue;
+          hasphi[y] = cs;
+          {
+            rch_block *yb = f->blocks[y];
+            phi p;
+            uint8_t *nt = rch_arena_alloc(&f->m->arena, yb->nargs + c.ph[y].n + 2, 1);
+            (void)nt;
+            p.slot = s;
+            p.arg = rch_func_newval(f, c.ty[s]);
+            if (c.ph[y].n == c.ph[y].cap) {
+              uint32_t nc2 = c.ph[y].cap ? c.ph[y].cap * 2 : 4;
+              phi *n2 = rch_host_alloc(h, nc2 * sizeof(phi), 8);
+              if (c.ph[y].n) memcpy(n2, c.ph[y].v, c.ph[y].n * sizeof(phi));
+              rch_host_free(h, c.ph[y].v, c.ph[y].cap * sizeof(phi), 8);
+              c.ph[y].v = n2;
+              c.ph[y].cap = nc2;
+            }
+            c.ph[y].v[c.ph[y].n++] = p;
+          }
+          if (stamp[y] != cs * 2) { stamp[y] = cs * 2; work[nw++] = y; }
+        }
+      }
+    }
+    /* install the new block arguments */
+    for (i2 = 0; i2 < nb; i2++)
+      if (c.ph[i2].n) {
+        rch_block *b = f->blocks[i2];
+        uint32_t nn = b->nargs + c.ph[i2].n;
+        uint8_t *nt = rch_arena_alloc(&f->m->arena, nn, 1);
+        uint32_t *nv = rch_arena_alloc(&f->m->arena, nn * 4, 4);
+        memcpy(nt, b->argty, b->nargs);
+        memcpy(nv, b->argv, b->nargs * 4);
+        for (k = 0; k < c.ph[i2].n; k++) { nt[b->nargs + k] = c.ty[c.ph[i2].v[k].slot]; nv[b->nargs + k] = c.ph[i2].v[k].arg; }
+        b->argty = nt; b->argv = nv; b->nargs = nn;
+      }
+    visit(&c, 0);
+    /* rewrite uses of removed loads, drop slotaddr of promoted slots */
+    {
+      apply_ctx ac;
+      ac.c = &c;
+      for (bi = 0; bi < nb; bi++) {
+        rch_block *b = f->blocks[bi];
+        uint32_t w = 0;
+        for (j = 0; j < b->nins; j++) {
+          rch_ins *in = &b->ins[j];
+          if (in->op == RCH_OP_SLOTADDR && in->a < ns && c.ok[in->a]) continue;
+          if (w != j) b->ins[w] = b->ins[j];
+          rch_ins_foreach_use(&b->ins[w], apply_fn, &ac);
+          w++;
+        }
+        b->nins = w;
+      }
+    }
+    /* compact the slot table */
+    {
+      uint32_t *map = rch_host_alloc(h, (ns + 1) * 4, 8), nn = 0;
+      for (s = 0; s < ns; s++) { map[s] = c.ok[s] ? CFG_NONE : nn; if (!c.ok[s]) f->slots[nn++] = f->slots[s]; }
+      for (bi = 0; bi < nb; bi++)
+        for (j = 0; j < f->blocks[bi]->nins; j++)
+          if (f->blocks[bi]->ins[j].op == RCH_OP_SLOTADDR) f->blocks[bi]->ins[j].a = map[f->blocks[bi]->ins[j].a];
+      f->nslots = nn;
+      rch_host_free(h, map, (ns + 1) * 4, 8);
+    }
+    for (i2 = 0; i2 < nb; i2++) {
+      rch_host_free(h, df[i2], dfc[i2] * 4, 8);
+      rch_host_free(h, c.ph[i2].v, c.ph[i2].cap * sizeof(phi), 8);
+    }
+    rch_host_free(h, df, nb * sizeof(uint32_t *), 8);
+    rch_host_free(h, dfn, nb * 4, 8); rch_host_free(h, dfc, nb * 4, 8);
+    rch_host_free(h, stamp, nb * 4, 8); rch_host_free(h, hasphi, nb * 4, 8); rch_host_free(h, work, (nb + 1) * 4, 8);
+    rch_host_free(h, c.ph, nb * sizeof(phis), 8);
+    rch_host_free(h, c.cur, (ns + 1) * 4, 8); rch_host_free(h, c.undef, (ns + 1) * 4, 8);
+    rch_host_free(h, c.repl, (c.nv0 + 1) * 4, 8);
+    rch_host_free(h, c.child_head, nb * 4, 8); rch_host_free(h, c.child_next, nb * 4, 8);
+    rch_host_free(h, c.ulog, c.capundo * sizeof(undo), 8);
+  }
+out:
+  rch_host_free(h, c.slotof, (c.nv0 + 1) * 4, 8);
+  rch_host_free(h, c.ok, ns + 1, 1);
+  rch_host_free(h, c.ty, ns + 1, 1);
+  rch_cfg_free(c.g);
+  if (any) rch_opt_localize_args(f);
+}
