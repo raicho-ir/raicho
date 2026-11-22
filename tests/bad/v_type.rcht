@@ -1,0 +1,6 @@
+; expect-error: V02
+func @f(i32, i64) -> i32 cc=c {
+entry(%a: i32, %b: i64):
+  %r = add.i32 %a, %b
+  ret %r
+}

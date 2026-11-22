@@ -1,0 +1,37 @@
+#!/bin/sh
+# Raicho test driver: round trips, verifier rejections, optimizer differential.
+B=${B:-build/raicho}
+T=$(mktemp -d)
+fail=0; n=0
+bad() { echo "FAIL: $*"; fail=$((fail+1)); }
+
+for f in tests/ir/*.rcht; do
+  n=$((n+1))
+  exp=$(sed -n 's/^; expect: //p' "$f" | head -1)
+  fn=${exp%% *}; rest=${exp#* }
+  args=${rest%% =>*}; [ "$args" = "$rest" ] && args=""
+  want=${exp##*=> }
+  $B verify "$f" >/dev/null 2>&1 || { bad "$f verify"; continue; }
+  # text -> binary -> text -> binary must be byte identical
+  $B asm "$f" -o $T/a.rchb && $B dis $T/a.rchb -o $T/a.rcht && $B asm $T/a.rcht -o $T/b.rchb \
+    && cmp -s $T/a.rchb $T/b.rchb || bad "$f roundtrip"
+  got=$($B run "$f" -f $fn $args)
+  [ "$got" = "ok $want" ] || bad "$f run: got '$got' want 'ok $want'"
+  for p in O0 FAST FULL FULL+; do
+    $B opt "$f" -P $p -o $T/o.rchb || { bad "$f opt $p"; continue; }
+    $B verify $T/o.rchb >/dev/null 2>&1 || bad "$f verify after $p"
+    got=$($B run $T/o.rchb -f $fn $args)
+    [ "$got" = "ok $want" ] || bad "$f after $p: got '$got'"
+  done
+done
+
+for f in tests/bad/*.rcht; do
+  n=$((n+1))
+  code=$(sed -n 's/^; expect-error: //p' "$f" | head -1)
+  out=$($B verify "$f" 2>&1)
+  [ $? -ne 0 ] && echo "$out" | grep -q " $code" || bad "$f: expected $code, got: $out"
+done
+
+rm -rf $T
+echo "$n test files, $fail failures"
+[ $fail -eq 0 ]

@@ -1,0 +1,14 @@
+; expect: main => 36
+func @main() -> i32 cc=c {
+  slot 0: size=16 align=8
+entry():
+  %s = slotaddr 0
+  store.i32 %s, 7
+  %p = ptradd %s, 4
+  store.i32 %p, 5
+  %a = load.i32 %s
+  %b = load.i32 %p
+  %m = mul.i32 %a, %b
+  %r = add.i32 %m, 1
+  ret %r
+}

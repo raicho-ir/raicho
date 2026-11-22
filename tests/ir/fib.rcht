@@ -1,3 +1,4 @@
+; expect: fib 15 => 610
 func @fib(i32) -> i32 cc=c {
 entry(%n: i32):
   %c = ult.i32 %n, 2

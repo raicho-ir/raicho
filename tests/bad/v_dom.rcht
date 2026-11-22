@@ -1,0 +1,12 @@
+; expect-error: V0302
+func @f(i32) -> i32 cc=c {
+entry(%a: i32):
+  brif %a, l(), r()
+l():
+  %x = add.i32 1, 1
+  br j()
+r():
+  br j()
+j():
+  ret %x
+}

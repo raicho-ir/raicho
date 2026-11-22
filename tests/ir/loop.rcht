@@ -1,0 +1,14 @@
+; expect: sum 100 => 5050
+func @sum(i32) -> i32 cc=c {
+entry(%n: i32):
+  br head(0, 1, %n)
+head(%acc: i32, %i: i32, %lim: i32):
+  %c = ult.i32 %lim, %i
+  brif %c, exit(%acc), body(%acc, %i, %lim)
+body(%a: i32, %j: i32, %l: i32):
+  %a2 = add.i32 %a, %j
+  %j2 = add.i32 %j, 1
+  br head(%a2, %j2, %l)
+exit(%r: i32):
+  ret %r
+}
