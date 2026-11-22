@@ -1,0 +1,14 @@
+func @fib(i32) -> i32 cc=c {
+entry(%n: i32):
+  %c = ult.i32 %n, 2
+  brif %c, done(%n), rec(%n)
+rec(%n: i32):
+  %a = sub.i32 %n, 1
+  %b = sub.i32 %n, 2
+  %x = call @fib(%a)
+  %y = call @fib(%b)
+  %r = add.i32 %x, %y
+  br done(%r)
+done(%v: i32):
+  ret %v
+}

@@ -200,8 +200,16 @@ rch_val rch_func_newval(rch_func *f, unsigned type) {
   return f->nvals++;
 }
 
+/* "v<digits>" is the printer's name for unnamed values; never store it. */
+static bool is_auto_name(const char *s) {
+  if (s[0] != 'v' || !s[1]) return false;
+  for (s++; *s; s++) if (*s < '0' || *s > '9') return false;
+  return true;
+}
+
 void rch_v1_value_set_name(rch_func *f, rch_val v, const char *name) {
   if (v >= f->nvals) return;
+  if (name && is_auto_name(name)) name = NULL;
   if (v >= f->capnames) {
     size_t nc = f->capnames ? f->capnames : 64;
     const char **p;

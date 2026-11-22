@@ -50,12 +50,28 @@ static void pstr(rch_buf *o, const char *s) {
   rch_buf_u8(o, '"');
 }
 
+static bool plain_ident(const char *s) {
+  const char *q = s;
+  if (!*s) return false;
+  for (; *q; q++) {
+    char c = *q;
+    bool alpha = (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || c == '_' || c == '.' || c == '$';
+    if (!alpha && !(q != s && c >= '0' && c <= '9')) return false;
+  }
+  return true;
+}
+
+static void pname(rch_buf *o, const char *n) {
+  if (plain_ident(n)) rch_buf_str(o, n);
+  else pstr(o, n);
+}
+
 static void psym(pr *p, uint32_t s) {
   const char *n = (s & RCH_SYM_FUNC_BIT) ? (((s & ~RCH_SYM_FUNC_BIT) < p->m->nfuncs)
                                                 ? p->m->funcs[s & ~RCH_SYM_FUNC_BIT]->name : "?")
                                           : (s < p->m->nglobals ? p->m->globals[s].name : "?");
   rch_buf_u8(p->o, '@');
-  pstr(p->o, n);
+  pname(p->o, n);
 }
 
 static void psig(pr *p, const rch_sigdef *s) {
@@ -134,7 +150,7 @@ static void pins(pr *p, const rch_ins *i) {
     case CL_TRAP: rch_buf_printf(o, " %u", i->a); break;
     case CL_CALL:
       rch_buf_str(o, " @");
-      pstr(o, i->a < p->m->nfuncs ? p->m->funcs[i->a]->name : "?");
+      pname(o, i->a < p->m->nfuncs ? p->m->funcs[i->a]->name : "?");
       rch_buf_u8(o, '(');
       for (k = 0; k < i->nargs; k++) { if (k) rch_buf_str(o, ", "); pval(p, i->args[k]); }
       rch_buf_u8(o, ')');
@@ -160,7 +176,7 @@ static void pfunc(pr *p, const rch_func *f) {
   uint32_t j;
   p->f = f;
   rch_buf_str(o, "func @");
-  pstr(o, f->name);
+  pname(o, f->name);
   rch_buf_u8(o, '(');
   for (j = 0; j < s->nparams; j++) {
     if (j) rch_buf_str(o, ", ");
@@ -220,7 +236,7 @@ static void pglobal(pr *p, const rch_global *g) {
   rch_buf *o = p->o;
   size_t k;
   rch_buf_str(o, "global @");
-  pstr(o, g->name);
+  pname(o, g->name);
   rch_buf_printf(o, ": [%llu x i8] align=%u", (unsigned long long)g->size, g->align);
   if (g->vis) rch_buf_printf(o, " vis=%s", vis_n[g->vis % 3]);
   if (g->link) rch_buf_printf(o, " link=%s", link_n[g->link % 5]);
