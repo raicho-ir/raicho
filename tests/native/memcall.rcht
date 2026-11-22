@@ -1,0 +1,208 @@
+; native differential: memory, globals, calls, select, switch, atomics
+; c: unsigned long long sum10(unsigned long long, unsigned long long, unsigned long long, unsigned long long, unsigned long long, unsigned long long, unsigned long long, unsigned long long, unsigned long long, unsigned long long)
+; c: unsigned long long callsum(unsigned long long)
+; c: unsigned long long viaptr(unsigned long long)
+; c: unsigned long long gtab(unsigned long long)
+; c: unsigned long long gcnt(unsigned long long)
+; c: unsigned long long sel(unsigned long long, unsigned long long, unsigned long long)
+; c: unsigned int sw(unsigned int)
+; c: unsigned long long cpy(unsigned long long)
+; c: unsigned long long atom(unsigned long long)
+; c: unsigned long long atom8(unsigned long long)
+; c: unsigned long long casf(unsigned long long, unsigned long long)
+; c: unsigned long long unal(unsigned long long)
+; c: unsigned long long mixed(unsigned long long, unsigned long long, unsigned long long, unsigned long long, unsigned long long, unsigned long long, unsigned long long, unsigned long long)
+; vec: sum10 1 2 3 4 5 6 7 8 9 10
+; vec: sum10 18446744073709551615 1 0 0 0 0 0 0 0 100
+; vec: callsum 5
+; vec: callsum 0
+; vec: viaptr 7
+; vec: viaptr 100
+; vec: gtab 0
+; vec: gtab 1
+; vec: gtab 2
+; vec: gtab 3
+; vec: gcnt 5
+; vec: gcnt 9
+; vec: sel 0 11 22
+; vec: sel 1 11 22
+; vec: sel 255 11 22
+; vec: sw 0
+; vec: sw 1
+; vec: sw 2
+; vec: sw 3
+; vec: sw 100
+; vec: sw 4294967295
+; vec: cpy 3
+; vec: cpy 12345
+; vec: atom 10
+; vec: atom 4000000000
+; vec: atom8 200
+; vec: atom8 77
+; vec: casf 5 5
+; vec: casf 5 6
+; vec: unal 0
+; vec: unal 1
+; vec: mixed 1 2 3 4 5 6 7 8
+global @tab: [32 x i8] align=8 = bytes("0100000000000000020000000000000003000000000000000400000000000000")
+global @cnt: [8 x i8] align=8
+global @ptrs: [16 x i8] align=8 = bytes("00000000000000000000000000000000") reloc(0, @tab, 8) reloc(8, @cnt, 0)
+global @buf: [64 x i8] align=16
+global @a8: [8 x i8] align=8
+
+func @sum10(i64, i64, i64, i64, i64, i64, i64, i64, i64, i64) -> i64 cc=c {
+entry(%a: i64, %b: i64, %c: i64, %d: i64, %e: i64, %f: i64, %g: i64, %h: i64, %i: i64, %j: i64):
+  %s1 = add.i64 %a, %b
+  %s2 = add.i64 %s1, %c
+  %s3 = add.i64 %s2, %d
+  %s4 = add.i64 %s3, %e
+  %s5 = add.i64 %s4, %f
+  %s6 = add.i64 %s5, %g
+  %s7 = add.i64 %s6, %h
+  %s8 = add.i64 %s7, %i
+  %s9 = add.i64 %s8, %j
+  ret %s9
+}
+
+func @callsum(i64) -> i64 cc=c {
+entry(%x: i64):
+  %r = call @sum10(%x, 2, 3, 4, 5, 6, 7, 8, 9, %x)
+  ret %r
+}
+
+func @inc(i64) -> i64 cc=c {
+entry(%x: i64):
+  %r = add.i64 %x, 1
+  ret %r
+}
+
+func @viaptr(i64) -> i64 cc=c {
+entry(%x: i64):
+  %p = globaladdr @inc
+  %r = call_indirect %p, sig(i64) -> i64 cc=c(%x)
+  ret %r
+}
+
+func @gtab(i64) -> i64 cc=c {
+entry(%i: i64):
+  %t = globaladdr @tab
+  %o = shl.i64 %i, 3
+  %p = ptradd %t, %o
+  %v = load.i64 %p
+  ret %v
+}
+
+func @gcnt(i64) -> i64 cc=c {
+entry(%n: i64):
+  %c = globaladdr @cnt
+  store.i64 %c, %n
+  %pp = globaladdr @ptrs
+  %q = ptradd %pp, 8
+  %cp = load.ptr %q
+  %v = load.i64 %cp
+  %w = mul.i64 %v, 2
+  ret %w
+}
+
+func @sel(i64, i64, i64) -> i64 cc=c {
+entry(%c: i64, %a: i64, %b: i64):
+  %t = trunc.i8 %c
+  %f = ne.i8 %t, 0
+  %r = select.i64 %f, %a, %b
+  ret %r
+}
+
+func @sw(i32) -> i32 cc=c {
+entry(%x: i32):
+  switch.i32 %x, default d(), case 0: c0(), case 1: c1(), case 2: c2()
+c0():
+  ret 10
+c1():
+  ret 20
+c2():
+  ret 30
+d():
+  ret 99
+}
+
+func @cpy(i64) -> i64 cc=c {
+  slot 0: size=16 align=8
+entry(%x: i64):
+  %b = globaladdr @buf
+  store.i64 %b, %x
+  %b2 = ptradd %b, 8
+  memset %b2, 171, 8
+  %s = slotaddr 0
+  memcpy %s, %b, 16
+  %p = ptradd %s, 8
+  %lo = load.i64 %s
+  %hi = load.i64 %p
+  %r = xor.i64 %lo, %hi
+  ret %r
+}
+
+func @atom(i64) -> i64 cc=c {
+entry(%x: i64):
+  %g = globaladdr @cnt
+  astore.i64 %g, 100
+  %o1 = armw.add.i64 %g, %x
+  %o2 = armw.sub.i64 %g, 7
+  %o3 = armw.and.i64 %g, 4095
+  %o4 = armw.or.i64 %g, 4096
+  %o5 = armw.xor.i64 %g, 3
+  %o6 = armw.xchg.i64 %g, 55
+  %v = aload.i64 %g
+  %t1 = add.i64 %o1, %o2
+  %t2 = add.i64 %t1, %o3
+  %t3 = add.i64 %t2, %o4
+  %t4 = add.i64 %t3, %o5
+  %t5 = add.i64 %t4, %o6
+  %t6 = add.i64 %t5, %v
+  fence
+  ret %t6
+}
+
+func @atom8(i64) -> i64 cc=c {
+entry(%x: i64):
+  %g = globaladdr @a8
+  %b = trunc.i8 %x
+  astore.i8 %g, 10
+  %o1 = armw.add.i8 %g, %b
+  %o2 = armw.xor.i8 %g, 255
+  %v = aload.i8 %g
+  %a = zext.i64 %o1
+  %c = zext.i64 %o2
+  %d = zext.i64 %v
+  %e = shl.i64 %c, 8
+  %f = shl.i64 %d, 16
+  %h = or.i64 %a, %e
+  %i = or.i64 %h, %f
+  ret %i
+}
+
+func @casf(i64, i64) -> i64 cc=c {
+entry(%e: i64, %n: i64):
+  %g = globaladdr @cnt
+  astore.i64 %g, 5
+  %o = acas.i64 %g, %e, %n
+  %v = aload.i64 %g
+  %s = shl.i64 %v, 32
+  %r = or.i64 %s, %o
+  ret %r
+}
+
+func @unal(i64) -> i64 cc=c {
+entry(%x: i64):
+  %g = globaladdr @buf
+  %p = ptradd %g, %x
+  %v = aload.i32 %p
+  %r = zext.i64 %v
+  ret %r
+}
+
+func @mixed(i64, i64, i64, i64, i64, i64, i64, i64) -> i64 cc=c {
+entry(%a: i64, %b: i64, %c: i64, %d: i64, %e: i64, %f: i64, %g: i64, %h: i64):
+  %x = call @sum10(%h, %g, %f, %e, %d, %c, %b, %a, %a, %h)
+  %y = call @callsum(%x)
+  ret %y
+}
