@@ -54,6 +54,7 @@ aliases:
 check: build/raicho
 	sh tests/run.sh
 	sh tests/native.sh
+	sh tests/interop.sh
 
 clean:
 	rm -rf build

@@ -1,0 +1,50 @@
+; C <-> Raicho interop: float arguments, variadic call, external symbols, many mixed args
+func @putchar(i32) -> i32 cc=c link=extern_decl
+func @hypot(f64, f64) -> f64 cc=c link=extern_decl
+
+func @dadd(f64, f64, i32) -> f64 cc=c {
+entry(%a: f64, %b: f64, %n: i32):
+  %s = fadd.f64 %a, %b
+  %k = sitofp.f64 %n
+  %r = fmul.f64 %s, %k
+  ret %r
+}
+
+func @mix(i32, f32, i64, f64, i8, i16, f64, f64, f64, f64, f64, i64, i64, i64, i64, f32) -> f64 cc=c {
+entry(%a: i32, %b: f32, %c: i64, %d: f64, %e: i8, %f: i16, %g: f64, %h: f64, %i: f64, %j: f64, %k: f64, %l: i64, %m: i64, %n: i64, %o: i64, %p: f32):
+  %a1 = sitofp.f64 %a
+  %b1 = fpext.f64 %b
+  %c1 = sitofp.f64 %c
+  %e1 = uitofp.f64 %e
+  %f1 = sitofp.f64 %f
+  %l1 = sitofp.f64 %l
+  %m1 = sitofp.f64 %m
+  %n1 = sitofp.f64 %n
+  %o1 = sitofp.f64 %o
+  %p1 = fpext.f64 %p
+  %s1 = fadd.f64 %a1, %b1
+  %s2 = fadd.f64 %s1, %c1
+  %s3 = fadd.f64 %s2, %d
+  %s4 = fadd.f64 %s3, %e1
+  %s5 = fadd.f64 %s4, %f1
+  %s6 = fadd.f64 %s5, %g
+  %s7 = fadd.f64 %s6, %h
+  %s8 = fadd.f64 %s7, %i
+  %s9 = fadd.f64 %s8, %j
+  %s10 = fadd.f64 %s9, %k
+  %s11 = fadd.f64 %s10, %l1
+  %s12 = fadd.f64 %s11, %m1
+  %s13 = fadd.f64 %s12, %n1
+  %s14 = fadd.f64 %s13, %o1
+  %s15 = fadd.f64 %s14, %p1
+  ret %s15
+}
+
+func @report(f64) -> i32 cc=c {
+entry(%x: f64):
+  %h = call @hypot(%x, 4.0)
+  %i = fptosi.i32 %h
+  %c = add.i32 %i, 48
+  %r = call @putchar(%c)
+  ret %i
+}
