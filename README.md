@@ -1,0 +1,87 @@
+# Raicho
+
+Raicho is a small compiler-backend foundation written in C11: an SSA intermediate
+representation with block arguments, a verifier, a reference interpreter, an
+optimiser, an x86-64 code generator with ELF object output, and an in-memory JIT.
+The IR is specified in `仕様書.md` (1.0-draft).
+
+```
+make            # build/raicho (CLI) and build/libraicho.a
+make check      # all tests (several minutes; see below)
+```
+
+## Command line
+
+```
+raicho asm    in.rcht -o out.rchb     text -> binary
+raicho dis    in.rchb [-o out.rcht]   binary -> text
+raicho verify in [--strict]
+raicho opt    in -P FULL -o out       presets: O0 FAST FULL FULL+ FULL@1.0
+raicho run    in -f func [args...]    reference interpreter
+raicho jit    in -f func [args...]    compile in memory and call (x86-64 Linux)
+raicho cc     in -P FULL -o out.o     ELF64 relocatable object (x86-64 Linux)
+```
+
+Input format (text or binary) is detected from the file contents.
+
+## Status
+
+| Area | State |
+|------|-------|
+| IR core, text (`.rcht`) and binary (`.rchb`) formats, byte-exact round trip | done |
+| Verifier (L0-L3 error codes, resource limits, warnings) | done |
+| Reference interpreter (traps, UB detection, fuel) | done, single-threaded |
+| Optimiser: simplifycfg, dce, instsimplify, mem2reg, gvn, licm, inline, critedge, blockplace | done |
+| Loop unrolling | stub (pass exists, does nothing) |
+| x86-64 backend, System V ABI, PIC (GOT/PLT relocations) | done, no register allocation (see below) |
+| ELF64 writer, `.eh_frame` | done; unwinding through generated frames is tested |
+| JIT | done (x86-64 Linux); no unwind registration |
+| COFF writer, Windows/macOS hosts, AArch64 backend | not implemented |
+| RSL / BURS instruction selection generator, linear-scan register allocation | not implemented |
+| DWARF / CodeView debug output, `rch_link` module linker | not implemented |
+| Thread-local globals, stack slot alignment above 16, Win64 calling convention | rejected with a diagnostic |
+
+### Backend design
+
+Each IR value owns an 8-byte stack slot. An instruction loads its operands into
+fixed scratch registers, computes, and stores the result truncated to the value's
+width; loads always extend to 64 bits. This is correct for the whole IR (integer,
+float, memory, atomics, overflow, saturating conversions, NaN canonicalisation,
+traps as `ud2`) but slow. Register allocation is the main missing piece.
+
+## Tests
+
+`make check` runs, in order:
+
+* `tests/run.sh` - verify, text/binary round trip, interpreter results, results after every
+  preset, and rejection of invalid IR (`tests/ir`, `tests/bad`).
+* `tests/native.sh` - about 30k generated vectors (all integer widths, floats, conversions,
+  memory, globals, calls, switch, atomics) compiled natively and compared against the
+  interpreter. Set `PRESETS` to choose optimisation presets.
+* `tests/interop.sh` - links generated objects with GNU ld and lld (PIE and non-PIE) against C,
+  checks floating-point and many-argument calling conventions, and unwinds through generated frames.
+* `tests/jit.sh` - JIT results against the interpreter.
+
+`tests/fuzz.sh [COUNT] [FIRST_SEED]` (needs python3) differentially fuzzes random modules across
+the interpreter, all presets and native code. It is not part of `make check`.
+
+## Layout
+
+```
+include/raicho.h   public API (versioned rch_v1_* symbols)
+src/core           arena, buffers, diagnostics, types
+src/ir             module, builder, text and binary formats, CFG
+src/verify         verifier
+src/interp         reference interpreter
+src/opt            optimisation passes and pipeline presets
+src/obj            object model and ELF writer
+src/target         target registry, x86-64 backend
+src/jit            in-memory loader
+host/linux.c       default host function table
+tools/             CLI
+tests/             test suites
+```
+
+## License
+
+Apache-2.0 OR MIT.
