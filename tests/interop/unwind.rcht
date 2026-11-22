@@ -1,0 +1,16 @@
+; frames emitted by the backend must be walkable by the system unwinder
+func @cb(i32) -> i32 cc=c link=extern_decl
+
+func @inner(i32) -> i32 cc=c {
+entry(%x: i32):
+  %r = call @cb(%x)
+  %s = add.i32 %r, 1
+  ret %s
+}
+
+func @outer(i32) -> i32 cc=c {
+entry(%x: i32):
+  %r = call @inner(%x)
+  %s = add.i32 %r, 1
+  ret %s
+}

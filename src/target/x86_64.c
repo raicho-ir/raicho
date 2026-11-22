@@ -772,6 +772,36 @@ static void emit_func(em *e, rch_func *f) {
   }
 }
 
+
+/* .eh_frame: one CIE and one FDE per function (rbp-based frames only). */
+static void emit_ehframe(em *e) {
+  int32_t sec = rch_obj_add_section(e->o, ".eh_frame", SEC_EHFRAME, SECF_READ | SECF_ALLOC, 8);
+  rch_buf *b = &e->o->secs[sec].data;
+  size_t cie = b->len, i, at, end;
+  static const uint8_t cie_body[] = {1, 'z', 'R', 0, 1, 0x78, 16, 1, 0x1b, 0x0c, 7, 8, 0x90, 1};
+  rch_buf_u32(b, 0);
+  rch_buf_u32(b, 0);
+  rch_buf_put(b, cie_body, sizeof cie_body);
+  while ((b->len - cie) % 8) rch_buf_u8(b, 0);
+  rch_buf_patch32(b, cie, (uint32_t)(b->len - cie - 4));
+  for (i = 0; i < e->m->nfuncs; i++) {
+    const obj_sym *s = &e->o->syms[e->fsym[i]];
+    static const uint8_t cfi[] = {0x41, 0x0e, 0x10, 0x86, 0x02, 0x43, 0x0d, 0x06};
+    if (s->sec != e->text_sec || !s->size) continue;
+    at = b->len;
+    rch_buf_u32(b, 0);
+    rch_buf_u32(b, (uint32_t)(at + 4 - cie));
+    rch_buf_u32(b, 0);
+    rch_obj_add_reloc(e->o, sec, b->len - 4, RELOC_PC32, e->fsym[i], 0);
+    rch_buf_u32(b, (uint32_t)s->size);
+    rch_buf_u8(b, 0);
+    rch_buf_put(b, cfi, sizeof cfi);
+    while ((b->len - at) % 8) rch_buf_u8(b, 0);
+    end = b->len;
+    rch_buf_patch32(b, at, (uint32_t)(end - at - 4));
+  }
+}
+
 /* ------------------------------------------------------------- module */
 
 static obj_bind bind_of(unsigned link) {
@@ -869,6 +899,7 @@ rch_status rch_x86_64_emit(rch_module *m, int os, unsigned options, rch_obj **ou
     emit_func(e, f);
     if (e->fail) { rch_v1_obj_free(o); return RCH_ERR_SELECT; }
   }
+  emit_ehframe(e);
   rch_obj_add_section(o, ".note.GNU-stack", SEC_NOTE_STACK, 0, 1);
   *out = o;
   return RCH_OK;

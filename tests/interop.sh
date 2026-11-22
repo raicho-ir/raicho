@@ -14,6 +14,9 @@ try() {
 try cc
 try cc -no-pie
 command -v clang >/dev/null && command -v ld.lld >/dev/null && { try clang -fuse-ld=lld; try clang -fuse-ld=lld -no-pie; }
+# unwinding through generated frames
+n=$((n+1))
+$B cc tests/interop/unwind.rcht -P O0 -o $T/uw.o && cc -o $T/uw tests/interop/unwind.c $T/uw.o && $T/uw | grep -q "unwind ok" || { echo "FAIL: unwind"; fail=$((fail+1)); }
 rm -rf $T
 echo "interop: $n link configurations, $fail failures"
 [ $fail -eq 0 ]
