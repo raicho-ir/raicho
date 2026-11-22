@@ -1,0 +1,75 @@
+/* obj.c - common object model */
+#include "obj.h"
+
+rch_obj *rch_obj_new(const rch_host_t *host, int arch, int os) {
+  rch_obj *o = rch_host_alloc(host, sizeof *o, 16);
+  if (!o) return NULL;
+  o->host = host;
+  rch_arena_init(&o->arena, host);
+  o->arch = arch;
+  o->os = os;
+  return o;
+}
+
+int32_t rch_obj_add_section(rch_obj *o, const char *name, rch_seckind kind, uint32_t flags, uint32_t align) {
+  obj_sec s;
+  memset(&s, 0, sizeof s);
+  s.name = rch_arena_strdup(&o->arena, name);
+  s.kind = kind;
+  s.flags = flags;
+  s.align = align ? align : 1;
+  s.comdat_sym = -1;
+  rch_buf_init(&s.data, o->host);
+  RCH_PUSH(&o->arena, o->secs, o->nsecs, o->capsecs, s);
+  return (int32_t)(o->nsecs - 1);
+}
+
+int32_t rch_obj_find_section(const rch_obj *o, const char *name) {
+  size_t i;
+  for (i = 0; i < o->nsecs; i++) if (!strcmp(o->secs[i].name, name)) return (int32_t)i;
+  return -1;
+}
+
+int32_t rch_obj_add_symbol(rch_obj *o, const char *name, int32_t sec, uint64_t value, uint64_t size,
+                           obj_bind bind, obj_symtype type, uint8_t vis) {
+  obj_sym s;
+  memset(&s, 0, sizeof s);
+  s.name = rch_arena_strdup(&o->arena, name);
+  s.sec = sec; s.value = value; s.size = size; s.bind = bind; s.type = type; s.vis = vis;
+  RCH_PUSH(&o->arena, o->syms, o->nsyms, o->capsyms, s);
+  return (int32_t)(o->nsyms - 1);
+}
+
+int32_t rch_obj_find_symbol(const rch_obj *o, const char *name) {
+  size_t i;
+  for (i = 0; i < o->nsyms; i++) if (!strcmp(o->syms[i].name, name)) return (int32_t)i;
+  return -1;
+}
+
+void rch_obj_add_reloc(rch_obj *o, int32_t sec, uint64_t off, obj_reloc_kind kind, int32_t sym, int64_t addend) {
+  obj_reloc r;
+  r.sec = sec; r.off = off; r.kind = kind; r.sym = sym; r.addend = addend;
+  RCH_PUSH(&o->arena, o->relocs, o->nrelocs, o->caprelocs, r);
+}
+
+rch_status rch_v1_obj_write(const rch_obj *o, rch_write_cb cb, void *ctx) {
+  rch_buf b;
+  bool ok;
+  int rc;
+  rch_buf_init(&b, o->host);
+  ok = o->os == OS_WINDOWS ? rch_coff_write(o, &b) : rch_elf_write(o, &b);
+  if (!ok || b.failed) { rch_buf_free(&b); return RCH_ERR_OBJ; }
+  rc = cb(ctx, b.data, b.len);
+  rch_buf_free(&b);
+  return rc ? RCH_ERR_IO : RCH_OK;
+}
+
+void rch_v1_obj_free(rch_obj *o) {
+  size_t i;
+  const rch_host_t *h;
+  if (!o) return;
+  h = o->host;
+  for (i = 0; i < o->nsecs; i++) rch_buf_free(&o->secs[i].data);
+  rch_arena_release(&o->arena);
+  rch_host_free(h, o, sizeof *o, 16);
+}
