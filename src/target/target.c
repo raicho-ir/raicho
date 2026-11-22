@@ -60,8 +60,3 @@ rch_status rch_v1_compile(rch_module *m, const rch_target *t, const rch_pipeline
                           rch_obj **out) {
   return rch_v1_compile_ex(m, t, p, ra_mode, RCH_OPT_PIC, out, NULL);
 }
-
-rch_jit *rch_v1_jit_new(const rch_host_t *host, const rch_target *t) { (void)host; (void)t; return NULL; }
-rch_status rch_v1_jit_add(rch_jit *j, rch_module *m) { (void)j; (void)m; return RCH_ERR_TARGET; }
-void *rch_v1_jit_lookup(rch_jit *j, const char *name) { (void)j; (void)name; return NULL; }
-void rch_v1_jit_free(rch_jit *j) { (void)j; }

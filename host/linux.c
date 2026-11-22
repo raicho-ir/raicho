@@ -5,6 +5,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <dlfcn.h>
 #include <unistd.h>
 #include <sys/mman.h>
 #include <pthread.h>
@@ -94,7 +95,7 @@ static void *h_resolve(void *ctx, const char *name) {
   (void)ctx;
   if (!strcmp(name, "memcpy")) return (void *)(uintptr_t)&memmove; /* spec: overlap-safe */
   if (!strcmp(name, "memset")) return (void *)(uintptr_t)&memset;
-  return NULL;
+  return dlsym(RTLD_DEFAULT, name); /* JIT: anything the process already links */
 }
 
 static const rch_host_t default_host = {

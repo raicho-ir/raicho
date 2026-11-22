@@ -3,6 +3,7 @@ CC      ?= cc
 AR      ?= ar
 CFLAGS  ?= -O2
 WARN    ?= -ffp-contract=off -Wall -Wextra -Wno-unused-parameter -Wno-sign-compare
+LDLIBS  ?= -ldl -lpthread
 CSTD    := -std=c11
 INC     := -Iinclude -Isrc
 ALL_CFLAGS = $(CSTD) $(WARN) $(INC) $(CFLAGS)
@@ -37,7 +38,7 @@ build/libraicho.a: $(LIBOBJ)
 	$(AR) rcs $@ $^
 
 build/raicho: $(TOOLOBJ) build/libraicho.a
-	$(CC) $(ALL_CFLAGS) $(TOOLOBJ) build/libraicho.a -o $@
+	$(CC) $(ALL_CFLAGS) $(TOOLOBJ) build/libraicho.a -o $@ $(LDLIBS)
 
 # rchgen turns the .rsl target descriptions into checked-in C tables.
 # Only needed when a rule file changes.
@@ -55,6 +56,7 @@ check: build/raicho
 	sh tests/run.sh
 	sh tests/native.sh
 	sh tests/interop.sh
+	sh tests/jit.sh
 
 clean:
 	rm -rf build

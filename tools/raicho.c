@@ -4,6 +4,7 @@
  *   raicho verify in.{rcht,rchb} [--strict]
  *   raicho opt    in -P PRESET -o out     optimise (text or binary out by extension)
  *   raicho run    in -f func [args...]    reference interpreter
+ *   raicho jit    in -f func [args...]    compile in memory and call
  *   raicho cc     in -t x86_64-linux -o out.o [-P PRESET]
  * Input format is detected from the file contents (magic "RCHO"). */
 #include <stdio.h>
@@ -15,7 +16,7 @@ int rch_link_main(int argc, char **argv);
 
 static int usage(void) {
   fprintf(stderr,
-          "usage: raicho <asm|dis|verify|opt|run|cc|link> input [options]\n"
+          "usage: raicho <asm|dis|verify|opt|run|jit|cc|link> input [options]\n"
           "  -o FILE      output file ('-' = stdout)\n"
           "  -P PRESET    O0 | FAST | FULL | FULL+ | FULL@1.0\n"
           "  -f FUNC      function to run (run)\n"
@@ -158,6 +159,21 @@ int main(int argc, char **argv) {
       }
     }
     rch_interp_free(it);
+  } else if (!strcmp(cmd, "jit")) {
+    /* compile in memory and call FUNC with up to 6 integer arguments */
+    rch_target *t = rch_target_get(target);
+    rch_jit *j = t ? rch_jit_new(NULL, t) : NULL;
+    typedef uint64_t (*fn6)(uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t);
+    if (!func) { fprintf(stderr, "raicho jit: -f FUNC required\n"); rc = 2; }
+    else if (!j) { fprintf(stderr, "raicho: JIT unavailable for target '%s'\n", target); rc = 1; }
+    else if (rch_jit_add(j, m) != RCH_OK) { fprintf(stderr, "raicho: JIT compile failed\n"); rc = 1; }
+    else {
+      fn6 f = (fn6)rch_jit_lookup(j, func);
+      if (!f) { fprintf(stderr, "raicho: no symbol '%s'\n", func); rc = 1; }
+      else printf("ok %lld\n", (long long)f(nargs > 0 ? args[0] : 0, nargs > 1 ? args[1] : 0, nargs > 2 ? args[2] : 0,
+                                              nargs > 3 ? args[3] : 0, nargs > 4 ? args[4] : 0, nargs > 5 ? args[5] : 0));
+    }
+    rch_jit_free(j);
   } else if (!strcmp(cmd, "cc")) {
     rch_target *t = rch_target_get(target);
     rch_pipeline *p = rch_pipeline_parse(preset);
