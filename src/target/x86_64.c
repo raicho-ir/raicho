@@ -9,7 +9,7 @@
  */
 #include "target.h"
 
-enum { RAX = 0, RCX = 1, RDX = 2, RBX = 3, RSP = 4, RBP = 5, RSI = 6, RDI = 7, R8 = 8, R9 = 9, R10 = 10, R11 = 11 };
+enum { RAX = 0, RCX = 1, RDX = 2, RBX = 3, RSP = 4, RBP = 5, RSI = 6, RDI = 7, R8 = 8, R9 = 9, R10 = 10, R11 = 11, R12 = 12, R13 = 13, R14 = 14, R15 = 15 };
 enum { CC_B = 2, CC_AE = 3, CC_E = 4, CC_NE = 5, CC_BE = 6, CC_A = 7, CC_P = 10, CC_NP = 11, CC_L = 12, CC_LE = 14, CC_O = 0 };
 enum { EXT_Z = 0, EXT_S = 1 };
 
@@ -36,6 +36,14 @@ typedef struct em {
   int32_t scratch_off;
   int32_t slot_base;
   int32_t *slot_off;
+  int8_t *vreg;           /* value -> callee-saved register, or -1 */
+  int nsaved;
+  int saved_reg[5];
+  int32_t saved_off[5];
+  size_t *pro_end;        /* per function: code offset after the prologue saves */
+  uint8_t *fn_nsaved;     /* per function: number of saved registers */
+  int8_t (*fn_saved)[5];
+  int32_t (*fn_saved_off)[5];
 } em;
 
 /* ---------------------------------------------------------------- encoder */
@@ -117,7 +125,25 @@ static void ld_mem(em *e, int reg, int base, int32_t off, unsigned bytes, int ex
 }
 
 static void ld(em *e, int reg, uint32_t v, int ext) {
-  ld_mem(e, reg, RBP, voff(e, v), tbytes(e->f->vtype[v]), ext);
+  unsigned nb = tbytes(e->f->vtype[v]);
+  int r = e->vreg[v];
+  if (r < 0) { ld_mem(e, reg, RBP, voff(e, v), nb, ext); return; }
+  switch (nb) {
+    case 1: op_r(e, 0, ext ? 1 : 0, ext ? 0x0fbe : 0x0fb6, 2, reg, r); break;
+    case 2: op_r(e, 0, ext ? 1 : 0, ext ? 0x0fbf : 0x0fb7, 2, reg, r); break;
+    case 4: if (ext) op_r(e, 0, 1, 0x63, 1, reg, r); else op_r(e, 0, 0, 0x89, 1, r, reg); break;
+    default: alu(e, 0x89, reg, r); break;
+  }
+}
+
+/* full 8-byte copies, used for block-argument moves */
+static void ldq(em *e, int reg, uint32_t v) {
+  if (e->vreg[v] >= 0) alu(e, 0x89, reg, e->vreg[v]);
+  else op_m(e, 0, 1, 0x8b, 1, reg, RBP, voff(e, v));
+}
+static void stq(em *e, uint32_t v, int reg) {
+  if (e->vreg[v] >= 0) alu(e, 0x89, e->vreg[v], reg);
+  else op_m(e, 0, 1, 0x89, 1, reg, RBP, voff(e, v));
 }
 
 static void st_mem(em *e, int base, int32_t off, int reg, unsigned bytes) {
@@ -129,7 +155,10 @@ static void st_mem(em *e, int base, int32_t off, int reg, unsigned bytes) {
   }
 }
 
-static void st(em *e, uint32_t v, int reg) { st_mem(e, RBP, voff(e, v), reg, tbytes(e->f->vtype[v])); }
+static void st(em *e, uint32_t v, int reg) {
+  if (e->vreg[v] >= 0) alu(e, 0x89, e->vreg[v], reg);
+  else st_mem(e, RBP, voff(e, v), reg, tbytes(e->f->vtype[v]));
+}
 
 static void ldx(em *e, int x, uint32_t v) { /* xmm load of f32/f64 value */
   op_m(e, e->f->vtype[v] == RCH_F32 ? 0xf3 : 0xf2, 0, 0x0f10, 2, x, RBP, voff(e, v));
@@ -207,19 +236,20 @@ static void edge_moves(em *e, const rch_edge *ed) {
   uint32_t k, n = ed->nargs;
   if (!n) return;
   if (n == 1) {
-    if (voff(e, ed->args[0]) != voff(e, ed->to->argv[0])) {
-      op_m(e, 0, 1, 0x8b, 1, RAX, RBP, voff(e, ed->args[0]));
-      op_m(e, 0, 1, 0x89, 1, RAX, RBP, voff(e, ed->to->argv[0]));
-    }
+    uint32_t a = ed->args[0], d = ed->to->argv[0];
+    if (e->vreg[a] >= 0 && e->vreg[a] == e->vreg[d]) return;
+    if (e->vreg[a] < 0 && e->vreg[d] < 0 && voff(e, a) == voff(e, d)) return;
+    ldq(e, RAX, a);
+    stq(e, d, RAX);
     return;
   }
   for (k = 0; k < n; k++) {
-    op_m(e, 0, 1, 0x8b, 1, RAX, RBP, voff(e, ed->args[k]));
+    ldq(e, RAX, ed->args[k]);
     op_m(e, 0, 1, 0x89, 1, RAX, RBP, e->scratch_off - (int32_t)(8 * k));
   }
   for (k = 0; k < n; k++) {
     op_m(e, 0, 1, 0x8b, 1, RAX, RBP, e->scratch_off - (int32_t)(8 * k));
-    op_m(e, 0, 1, 0x89, 1, RAX, RBP, voff(e, ed->to->argv[k]));
+    stq(e, ed->to->argv[k], RAX);
   }
 }
 
@@ -610,6 +640,7 @@ static bool lower_ins(em *e, const rch_ins *in, uint32_t bi, uint32_t nblocks) {
         unsigned rt = e->f->vtype[in->a];
         if (rt == RCH_F32 || rt == RCH_F64) ldx(e, 0, in->a); else ld(e, RAX, in->a, EXT_Z);
       }
+      for (k = 0; (int)k < e->nsaved; k++) op_m(e, 0, 1, 0x8b, 1, e->saved_reg[k], RBP, e->saved_off[k]);
       u8(e, 0xc9); u8(e, 0xc3);
       return true;
     case RCH_OP_UNREACHABLE: u8(e, 0x0f); u8(e, 0x0b); return true;
@@ -686,6 +717,56 @@ static bool lower_ins(em *e, const rch_ins *in, uint32_t bi, uint32_t nblocks) {
 
 /* --------------------------------------------------------- functions */
 
+typedef struct wctx { uint64_t *w; uint64_t wt; } wctx;
+static void w_use(void *c, uint32_t *v) { wctx *x = c; x->w[*v] += x->wt; }
+
+/* Give the most used integer values a callee-saved register for the whole
+ * function (no live-range splitting, so no liveness analysis is needed). */
+static void pick_regs(em *e, rch_func *f) {
+  static const int regs[5] = {RBX, R12, R13, R14, R15};
+  size_t bi, q, nv = f->nvals;
+  uint64_t *w = rch_arena_alloc(&e->m->arena, (nv + 1) * 8, 8);
+  uint8_t *depth = rch_arena_alloc(&e->m->arena, f->nblocks + 1, 1);
+  wctx c;
+  int k;
+  e->vreg = rch_arena_alloc(&e->m->arena, (nv + 1), 1);
+  memset(e->vreg, 0xff, nv + 1);
+  e->nsaved = 0;
+  memset(w, 0, (nv + 1) * 8);
+  memset(depth, 0, f->nblocks + 1);
+  c.w = w;
+  for (bi = 0; bi < f->nblocks; bi++) {
+    const rch_block *b = f->blocks[bi];
+    for (q = 0; q < b->nins; q++)
+      for (k = 0; (uint32_t)k < b->ins[q].nedges; k++) {
+        size_t t = b->ins[q].edges[k].to->scratch, z;
+        if (t <= bi) for (z = t; z <= bi; z++) if (depth[z] < 4) depth[z]++;
+      }
+  }
+  for (bi = 0; bi < f->nblocks; bi++) {
+    rch_block *b = f->blocks[bi];
+    c.wt = (uint64_t)1 << (3 * depth[bi]);
+    for (q = 0; q < b->nargs; q++) w[b->argv[q]] += c.wt;
+    for (q = 0; q < b->nins; q++) {
+      if (b->ins[q].res != RCH_NOVAL) w[b->ins[q].res] += c.wt;
+      rch_ins_foreach_use(&b->ins[q], w_use, &c);
+    }
+  }
+  for (k = 0; k < 5; k++) {
+    uint32_t best = 0, v;
+    uint64_t bw = 3; /* a value must be touched at least 4 times to pay for the save/restore */
+    for (v = 0; v < nv; v++) {
+      unsigned t = f->vtype[v];
+      if (e->vreg[v] >= 0 || t == RCH_F32 || t == RCH_F64 || w[v] <= bw) continue;
+      bw = w[v]; best = v + 1;
+    }
+    if (!best) break;
+    e->vreg[best - 1] = (int8_t)regs[k];
+    e->saved_reg[e->nsaved++] = regs[k];
+  }
+}
+
+
 static void emit_func(em *e, rch_func *f) {
   static const int gp[6] = {RDI, RSI, RDX, RCX, R8, R9};
   const rch_sigdef *sg = &e->m->sigs[f->sig];
@@ -706,6 +787,7 @@ static void emit_func(em *e, rch_func *f) {
       for (z = 0; z < in->nedges; z++) if (in->edges[z].nargs > maxn) maxn = in->edges[z].nargs;
     }
   }
+  pick_regs(e, f);
   cur = 8 * (int64_t)f->nvals;
   for (q = 0; q < f->nslots; q++) {
     uint32_t al = f->slots[q].align ? f->slots[q].align : 1;
@@ -720,6 +802,7 @@ static void emit_func(em *e, rch_func *f) {
   }
   cur += 8 * (int64_t)maxn;
   e->scratch_off = (int32_t)-(cur - 8 * (int64_t)maxn + 8);
+  for (k = 0; (int)k < e->nsaved; k++) { cur += 8; e->saved_off[k] = (int32_t)-cur; }
   frame = (int32_t)((cur + 15) & ~15);
   if (cur > 0x3fffffff) { e->fail = true; return; }
 
@@ -731,6 +814,10 @@ static void emit_func(em *e, rch_func *f) {
     op_m(e, 0, 1, 0x83, 1, 1, RSP, -(int32_t)k); u8(e, 0); /* or qword [rsp-k], 0 : touch guard pages */
   }
   if (frame) { rex(e, 1, 0, RSP); u8(e, 0x81); u8(e, 0xec); u32(e, (uint32_t)frame); }
+  for (k = 0; (int)k < e->nsaved; k++) op_m(e, 0, 1, 0x89, 1, e->saved_reg[k], RBP, e->saved_off[k]);
+  e->pro_end[f->index] = e->code->len;
+  e->fn_nsaved[f->index] = (uint8_t)e->nsaved;
+  for (k = 0; (int)k < e->nsaved; k++) { e->fn_saved[f->index][k] = (int8_t)e->saved_reg[k]; e->fn_saved_off[f->index][k] = e->saved_off[k]; }
   if (f->nblocks) {
     const rch_block *eb = f->blocks[0];
     for (k = 0; k < eb->nargs; k++) {
@@ -740,10 +827,11 @@ static void emit_func(em *e, rch_func *f) {
         if (nx < 8) op_m(e, t == RCH_F32 ? 0xf3 : 0xf2, 0, 0x0f11, 2, (int)nx++, RBP, off);
         else { op_m(e, 0, 1, 0x8b, 1, RAX, RBP, 16 + 8 * (int32_t)ns++); op_m(e, 0, 1, 0x89, 1, RAX, RBP, off); }
       } else if (ng < 6) {
-        st_mem(e, RBP, off, gp[ng++], tbytes(t));
+        if (e->vreg[eb->argv[k]] >= 0) alu(e, 0x89, e->vreg[eb->argv[k]], gp[ng++]);
+        else st_mem(e, RBP, off, gp[ng++], tbytes(t));
       } else {
         op_m(e, 0, 1, 0x8b, 1, RAX, RBP, 16 + 8 * (int32_t)ns++);
-        op_m(e, 0, 1, 0x89, 1, RAX, RBP, off);
+        stq(e, eb->argv[k], RAX);
       }
     }
   }
@@ -787,6 +875,8 @@ static void emit_ehframe(em *e) {
   for (i = 0; i < e->m->nfuncs; i++) {
     const obj_sym *s = &e->o->syms[e->fsym[i]];
     static const uint8_t cfi[] = {0x41, 0x0e, 0x10, 0x86, 0x02, 0x43, 0x0d, 0x06};
+    static const uint8_t dw[5] = {3, 12, 13, 14, 15}; /* rbx r12-r15 */
+    uint32_t z;
     if (s->sec != e->text_sec || !s->size) continue;
     at = b->len;
     rch_buf_u32(b, 0);
@@ -796,6 +886,15 @@ static void emit_ehframe(em *e) {
     rch_buf_u32(b, (uint32_t)s->size);
     rch_buf_u8(b, 0);
     rch_buf_put(b, cfi, sizeof cfi);
+    if (e->fn_nsaved[i]) {
+      rch_buf_u8(b, 0x04); /* DW_CFA_advance_loc4: to the end of the prologue (after `mov rbp, rsp`) */
+      rch_buf_u32(b, (uint32_t)(e->pro_end[i] - s->value - 4));
+      for (z = 0; z < e->fn_nsaved[i]; z++) {
+        int r = e->fn_saved[i][z], di = r == RBX ? 0 : r - R12 + 1;
+        rch_buf_u8(b, 0x80u | dw[di]);
+        rch_buf_u8(b, (uint32_t)((-e->fn_saved_off[i][z] + 16) / 8));
+      }
+    }
     while ((b->len - at) % 8) rch_buf_u8(b, 0);
     end = b->len;
     rch_buf_patch32(b, at, (uint32_t)(end - at - 4));
@@ -827,6 +926,10 @@ rch_status rch_x86_64_emit(rch_module *m, int os, unsigned options, rch_obj **ou
   e->text_sec = rch_obj_add_section(o, ".text", SEC_TEXT, SECF_READ | SECF_EXEC | SECF_ALLOC, 16);
   e->fsym = rch_arena_alloc(&m->arena, (m->nfuncs + 1) * sizeof(int32_t), 4);
   e->gsym = rch_arena_alloc(&m->arena, (m->nglobals + 1) * sizeof(int32_t), 4);
+  e->pro_end = rch_arena_alloc(&m->arena, (m->nfuncs + 1) * sizeof(size_t), 8);
+  e->fn_nsaved = rch_arena_alloc(&m->arena, m->nfuncs + 1, 1);
+  e->fn_saved = rch_arena_alloc(&m->arena, (m->nfuncs + 1) * 5, 1);
+  e->fn_saved_off = rch_arena_alloc(&m->arena, (m->nfuncs + 1) * 5 * 4, 4);
 
   /* data */
   for (i = 0; i < m->nglobals; i++) {

@@ -33,11 +33,11 @@ Input format (text or binary) is detected from the file contents.
 | Reference interpreter (traps, UB detection, fuel) | done, single-threaded |
 | Optimiser: simplifycfg, dce, instsimplify, mem2reg, gvn, licm, inline, critedge, blockplace | done |
 | Loop unrolling | stub (pass exists, does nothing) |
-| x86-64 backend, System V ABI, PIC (GOT/PLT relocations) | done, no register allocation (see below) |
+| x86-64 backend, System V ABI, PIC (GOT/PLT relocations) | done; partial register assignment (see below) |
 | ELF64 writer, `.eh_frame` | done; unwinding through generated frames is tested |
 | JIT | done (x86-64 Linux); no unwind registration |
 | COFF writer, Windows/macOS hosts, AArch64 backend | not implemented |
-| RSL / BURS instruction selection generator, linear-scan register allocation | not implemented |
+| RSL / BURS instruction selection generator, linear-scan register allocation | not implemented (only the simple assignment below) |
 | DWARF / CodeView debug output, `rch_link` module linker | not implemented |
 | Thread-local globals, stack slot alignment above 16, Win64 calling convention | rejected with a diagnostic |
 
@@ -45,9 +45,13 @@ Input format (text or binary) is detected from the file contents.
 
 Each IR value owns an 8-byte stack slot. An instruction loads its operands into
 fixed scratch registers, computes, and stores the result truncated to the value's
-width; loads always extend to 64 bits. This is correct for the whole IR (integer,
-float, memory, atomics, overflow, saturating conversions, NaN canonicalisation,
-traps as `ud2`) but slow. Register allocation is the main missing piece.
+width; loads always extend to 64 bits. On top of that, the five most-used integer
+values of a function (weighted by loop depth) live in callee-saved registers
+(rbx, r12-r15) for the whole function: no live-range splitting, no float
+registers. Saves and restores are described in `.eh_frame`. The result is correct
+for the whole IR (integer, float, memory, atomics, overflow, saturating
+conversions, NaN canonicalisation, traps as `ud2`) but far from optimal; a real
+linear-scan allocator is the main missing piece.
 
 ## Tests
 
