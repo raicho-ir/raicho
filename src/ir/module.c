@@ -49,7 +49,7 @@ uint32_t rch_sig_intern(rch_module *m, unsigned cc, unsigned ret, const uint8_t 
 }
 
 rch_sig rch_v1_sig_new(rch_module *m, rch_type ret, const rch_type *params, size_t nparams) {
-  uint8_t tmp[256];
+  uint8_t tmp[256] = {0};
   uint8_t *p = tmp;
   size_t i;
   uint32_t r;
@@ -242,7 +242,7 @@ rch_block *rch_block_create(rch_func *f, size_t nargs, const uint8_t *argtypes) 
 }
 
 rch_block *rch_v1_block_new(rch_func *f, size_t nargs, const rch_type *argtypes) {
-  uint8_t tmp[64];
+  uint8_t tmp[64] = {0};
   uint8_t *p = tmp;
   rch_block *b;
   size_t i;
