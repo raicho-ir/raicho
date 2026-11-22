@@ -114,7 +114,7 @@ int main(int argc, char **argv) {
     else if (!strcmp(argv[i], "--fuel") && i + 1 < argc) fuel = strtoull(argv[++i], NULL, 0);
     else if (!strcmp(argv[i], "--strict")) strict = 1;
     else if (!in) in = argv[i];
-    else if (nargs < 64) args[nargs++] = (uint64_t)strtoll(argv[i], NULL, 0);
+    else if (nargs < 64) args[nargs++] = argv[i][0] == '-' ? (uint64_t)strtoll(argv[i], NULL, 0) : strtoull(argv[i], NULL, 0);
   }
   if (!in) return usage();
   m = load_any(in);

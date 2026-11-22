@@ -53,6 +53,7 @@ aliases:
 
 check: build/raicho
 	sh tests/run.sh
+	sh tests/native.sh
 
 clean:
 	rm -rf build
