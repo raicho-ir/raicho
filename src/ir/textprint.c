@@ -232,9 +232,9 @@ static void pglobal(pr *p, const rch_global *g) {
     pstr(o, g->section);
   }
   if (g->has_init) {
-    rch_buf_str(o, " = bytes(");
-    for (k = 0; k < g->init_len; k++) rch_buf_printf(o, "%s%02x", k ? " " : "", g->init[k]);
-    rch_buf_u8(o, ')');
+    rch_buf_str(o, " = bytes(\"");
+    for (k = 0; k < g->init_len; k++) rch_buf_printf(o, "%02x", g->init[k]);
+    rch_buf_str(o, "\")");
   }
   for (k = 0; k < g->nrelocs; k++) {
     rch_buf_printf(o, " reloc(%llu, ", (unsigned long long)g->relocs[k].off);
