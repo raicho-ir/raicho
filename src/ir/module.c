@@ -221,7 +221,7 @@ rch_block *rch_block_create(rch_func *f, size_t nargs, const uint8_t *argtypes) 
   rch_block *b = rch_arena_alloc(&m->arena, sizeof *b, 16);
   size_t i;
   b->func = f;
-  b->id = (uint32_t)f->nblocks;
+  b->id = f->next_block_id++;
   b->nargs = (uint32_t)nargs;
   b->argty = rch_arena_alloc(&m->arena, nargs ? nargs : 1, 1);
   b->argv = rch_arena_alloc(&m->arena, (nargs ? nargs : 1) * 4, 4);
@@ -328,7 +328,7 @@ void rch_ins_foreach_use(rch_ins *i, rch_use_fn fn, void *ctx) {
 
 /* --------------------------------------------------------------- clone */
 
-static rch_block *map_block(rch_func *nf, const rch_block *ob) { return nf->blocks[ob->id]; }
+static rch_block *map_block(rch_func *nf, const rch_block *ob) { return nf->blocks[ob->scratch]; }
 
 rch_module *rch_module_clone(const rch_module *src) {
   rch_module *m = rch_v1_module_new(src->host);
@@ -365,10 +365,12 @@ rch_module *rch_module_clone(const rch_module *src) {
     for (j = 0; j < of->nvals; j++) rch_func_newval(nf, of->vtype[j]);
     for (j = 0; j < of->capnames && j < of->nvals; j++)
       if (of->vname && of->vname[j]) rch_v1_value_set_name(nf, (rch_val)j, of->vname[j]);
+    for (j = 0; j < of->nblocks; j++) of->blocks[j]->scratch = (uint32_t)j;
     for (j = 0; j < of->nblocks; j++) {
       const rch_block *ob = of->blocks[j];
       rch_block *nb = rch_arena_alloc(&m->arena, sizeof *nb, 16);
       nb->func = nf; nb->id = ob->id; nb->nargs = ob->nargs;
+      if (ob->id >= nf->next_block_id) nf->next_block_id = ob->id + 1;
       nb->argty = rch_arena_alloc(&m->arena, ob->nargs ? ob->nargs : 1, 1);
       nb->argv = rch_arena_alloc(&m->arena, (ob->nargs ? ob->nargs : 1) * 4, 4);
       memcpy(nb->argty, ob->argty, ob->nargs);
