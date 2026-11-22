@@ -1,0 +1,875 @@
+/* x86_64.c - x86-64 backend (System V, ELF).
+ *
+ * Strategy: every IR value owns an 8-byte frame slot addressed off rbp. Each
+ * instruction loads its operands into fixed scratch registers, computes, and
+ * stores the result truncated to the value's width. Loads always extend to 64
+ * bits, so no value needs normalising after a store. This is the "simple
+ * selector" baseline: correct for the whole IR, but it performs no register
+ * allocation.
+ */
+#include "target.h"
+
+enum { RAX = 0, RCX = 1, RDX = 2, RBX = 3, RSP = 4, RBP = 5, RSI = 6, RDI = 7, R8 = 8, R9 = 9, R10 = 10, R11 = 11 };
+enum { CC_B = 2, CC_AE = 3, CC_E = 4, CC_NE = 5, CC_BE = 6, CC_A = 7, CC_P = 10, CC_NP = 11, CC_L = 12, CC_LE = 14, CC_O = 0 };
+enum { EXT_Z = 0, EXT_S = 1 };
+
+typedef struct fix {
+  size_t pos;
+  uint32_t target;
+} fix;
+
+typedef struct em {
+  rch_module *m;
+  rch_obj *o;
+  rch_diag_list *dl;
+  rch_buf *code; /* .text data */
+  int32_t text_sec;
+  const rch_func *f;
+  int32_t *fsym, *gsym; /* object symbol per function / global */
+  bool fail;
+  /* per function */
+  size_t *block_off;
+  fix *fixes;
+  size_t nfix, capfix;
+  size_t *div_fix, ndiv, capdiv;
+  size_t *al_fix, nal, capal;
+  int32_t scratch_off;
+  int32_t slot_base;
+  int32_t *slot_off;
+} em;
+
+/* ---------------------------------------------------------------- encoder */
+
+static void u8(em *e, uint32_t v) { rch_buf_u8(e->code, v); }
+static void u32(em *e, uint32_t v) { rch_buf_u32(e->code, v); }
+
+static void rex(em *e, int w, int reg, int base) {
+  unsigned r = 0x40u | (w == 1 ? 8u : 0u) | (((unsigned)reg >> 3) & 1u) << 2 | (((unsigned)base >> 3) & 1u);
+  if (r != 0x40u || w == 2) u8(e, r);
+}
+
+static void opbytes(em *e, uint32_t op, int n) {
+  while (n-- > 0) u8(e, (op >> (8 * n)) & 0xffu);
+}
+
+static void modrm_mem(em *e, int reg, int base, int32_t disp) {
+  int mod = (disp == 0 && (base & 7) != 5) ? 0 : (disp >= -128 && disp <= 127) ? 1 : 2;
+  u8(e, (unsigned)(mod << 6) | ((unsigned)(reg & 7) << 3) | ((base & 7) == 4 ? 4u : (unsigned)(base & 7)));
+  if ((base & 7) == 4) u8(e, 0x24);
+  if (mod == 1) u8(e, (uint32_t)disp & 0xffu);
+  else if (mod == 2) u32(e, (uint32_t)disp);
+}
+
+/* w: 0 none, 1 REX.W, 2 plain REX (byte regs) */
+static void op_m(em *e, int pfx, int w, uint32_t op, int n, int reg, int base, int32_t disp) {
+  if (pfx) u8(e, (uint32_t)pfx);
+  rex(e, w, reg, base);
+  opbytes(e, op, n);
+  modrm_mem(e, reg, base, disp);
+}
+
+static void op_r(em *e, int pfx, int w, uint32_t op, int n, int reg, int rm) {
+  if (pfx) u8(e, (uint32_t)pfx);
+  rex(e, w, reg, rm);
+  opbytes(e, op, n);
+  u8(e, 0xc0u | (unsigned)((reg & 7) << 3) | (unsigned)(rm & 7));
+}
+
+static void alu(em *e, uint32_t opc, int dst, int src) { op_r(e, 0, 1, opc, 1, src, dst); }
+#define ADD 0x01
+#define OR_ 0x09
+#define AND 0x21
+#define SUB 0x29
+#define XOR 0x31
+#define CMP 0x39
+
+static void mov_rr(em *e, int dst, int src) { alu(e, 0x89, dst, src); }
+
+static void mov_ri(em *e, int r, uint64_t v) {
+  if (v <= 0xffffffffu) {
+    rex(e, 0, 0, r);
+    u8(e, 0xb8u + (unsigned)(r & 7));
+    u32(e, (uint32_t)v);
+  } else if ((int64_t)v >= INT32_MIN && (int64_t)v < 0) {
+    rex(e, 1, 0, r);
+    u8(e, 0xc7);
+    u8(e, 0xc0u | (unsigned)(r & 7));
+    u32(e, (uint32_t)v);
+  } else {
+    rex(e, 1, 0, r);
+    u8(e, 0xb8u + (unsigned)(r & 7));
+    rch_buf_u64(e->code, v);
+  }
+}
+
+static int32_t voff(em *e, uint32_t v) { return -(int32_t)(8 * (v + 1)); }
+
+static unsigned tbytes(unsigned t) { return rch_type_bytes(t); }
+
+/* load value v into gpr reg, extended to 64 bits */
+static void ld_mem(em *e, int reg, int base, int32_t off, unsigned bytes, int ext) {
+  switch (bytes) {
+    case 1: op_m(e, 0, ext ? 1 : 0, ext ? 0x0fbe : 0x0fb6, 2, reg, base, off); break;
+    case 2: op_m(e, 0, ext ? 1 : 0, ext ? 0x0fbf : 0x0fb7, 2, reg, base, off); break;
+    case 4: if (ext) op_m(e, 0, 1, 0x63, 1, reg, base, off); else op_m(e, 0, 0, 0x8b, 1, reg, base, off); break;
+    default: op_m(e, 0, 1, 0x8b, 1, reg, base, off); break;
+  }
+}
+
+static void ld(em *e, int reg, uint32_t v, int ext) {
+  ld_mem(e, reg, RBP, voff(e, v), tbytes(e->f->vtype[v]), ext);
+}
+
+static void st_mem(em *e, int base, int32_t off, int reg, unsigned bytes) {
+  switch (bytes) {
+    case 1: op_m(e, 0, 2, 0x88, 1, reg, base, off); break;
+    case 2: op_m(e, 0x66, 0, 0x89, 1, reg, base, off); break;
+    case 4: op_m(e, 0, 0, 0x89, 1, reg, base, off); break;
+    default: op_m(e, 0, 1, 0x89, 1, reg, base, off); break;
+  }
+}
+
+static void st(em *e, uint32_t v, int reg) { st_mem(e, RBP, voff(e, v), reg, tbytes(e->f->vtype[v])); }
+
+static void ldx(em *e, int x, uint32_t v) { /* xmm load of f32/f64 value */
+  op_m(e, e->f->vtype[v] == RCH_F32 ? 0xf3 : 0xf2, 0, 0x0f10, 2, x, RBP, voff(e, v));
+}
+static void stx(em *e, uint32_t v, int x) {
+  op_m(e, e->f->vtype[v] == RCH_F32 ? 0xf3 : 0xf2, 0, 0x0f11, 2, x, RBP, voff(e, v));
+}
+
+static void movq_xr(em *e, int x, int r) { op_r(e, 0x66, 1, 0x0f6e, 2, x, r); }
+
+static size_t jcc8(em *e, int cc) { u8(e, 0x70u + (unsigned)cc); u8(e, 0); return e->code->len - 1; }
+static size_t jmp8(em *e) { u8(e, 0xeb); u8(e, 0); return e->code->len - 1; }
+static void here8(em *e, size_t p) {
+  size_t d = e->code->len - (p + 1);
+  if (d > 127) { e->fail = true; return; }
+  e->code->data[p] = (uint8_t)d;
+}
+static void back8(em *e, int cc, size_t target) {
+  ptrdiff_t d = (ptrdiff_t)target - (ptrdiff_t)(e->code->len + 2);
+  if (d < -128) { e->fail = true; return; }
+  u8(e, 0x70u + (unsigned)cc);
+  u8(e, (uint32_t)d & 0xffu);
+}
+
+static void push_fix(em *e, fix **arr, size_t *n, size_t *cap, size_t pos, uint32_t target) {
+  fix f;
+  (void)arr; (void)n; (void)cap;
+  f.pos = pos; f.target = target;
+  RCH_PUSH(&e->m->arena, e->fixes, e->nfix, e->capfix, f);
+}
+
+static void jcc32_stub(em *e, int cc, size_t **arr, size_t *n, size_t *cap) {
+  size_t p;
+  u8(e, 0x0f); u8(e, 0x80u + (unsigned)cc); u32(e, 0);
+  p = e->code->len - 4;
+  RCH_PUSH(&e->m->arena, *arr, *n, *cap, p);
+}
+#define TRAP_DIV_IF(e, cc) jcc32_stub(e, cc, &(e)->div_fix, &(e)->ndiv, &(e)->capdiv)
+#define TRAP_AL_IF(e, cc) jcc32_stub(e, cc, &(e)->al_fix, &(e)->nal, &(e)->capal)
+
+static void jmp_block(em *e, uint32_t target) {
+  u8(e, 0xe9); u32(e, 0);
+  push_fix(e, NULL, NULL, NULL, e->code->len - 4, target);
+}
+
+/* ------------------------------------------------------------- symbols */
+
+static bool is_local_sym(const rch_module *m, uint32_t s) {
+  if (s & RCH_SYM_FUNC_BIT) {
+    const rch_func *f = m->funcs[s & ~RCH_SYM_FUNC_BIT];
+    return f->nblocks && (f->link == RCH_LINK_INTERNAL || f->vis == RCH_VIS_HIDDEN);
+  } else {
+    const rch_global *g = &m->globals[s];
+    return g->link != RCH_LINK_EXTERN_DECL && (g->link == RCH_LINK_INTERNAL || g->vis == RCH_VIS_HIDDEN);
+  }
+}
+
+static int32_t objsym(em *e, uint32_t s) {
+  return (s & RCH_SYM_FUNC_BIT) ? e->fsym[s & ~RCH_SYM_FUNC_BIT] : e->gsym[s];
+}
+
+static void sym_addr(em *e, int reg, uint32_t s) {
+  bool loc = is_local_sym(e->m, s);
+  op_m(e, 0, 1, loc ? 0x8d : 0x8b, 1, reg, RBP, 0); /* placeholder, rewritten below */
+  /* replace the rbp-relative modrm with rip-relative: mod=00 rm=101 */
+  e->code->len -= 2; /* drop modrm + disp8 (mod=1 for disp 0 with base rbp) */
+  u8(e, 0x05u | (unsigned)((reg & 7) << 3));
+  u32(e, 0);
+  rch_obj_add_reloc(e->o, e->text_sec, e->code->len - 4, loc ? RELOC_PC32 : RELOC_GOTPC32, objsym(e, s), -4);
+}
+
+/* ---------------------------------------------------------- lowering */
+
+static void edge_moves(em *e, const rch_edge *ed) {
+  uint32_t k, n = ed->nargs;
+  if (!n) return;
+  if (n == 1) {
+    if (voff(e, ed->args[0]) != voff(e, ed->to->argv[0])) {
+      op_m(e, 0, 1, 0x8b, 1, RAX, RBP, voff(e, ed->args[0]));
+      op_m(e, 0, 1, 0x89, 1, RAX, RBP, voff(e, ed->to->argv[0]));
+    }
+    return;
+  }
+  for (k = 0; k < n; k++) {
+    op_m(e, 0, 1, 0x8b, 1, RAX, RBP, voff(e, ed->args[k]));
+    op_m(e, 0, 1, 0x89, 1, RAX, RBP, e->scratch_off - (int32_t)(8 * k));
+  }
+  for (k = 0; k < n; k++) {
+    op_m(e, 0, 1, 0x8b, 1, RAX, RBP, e->scratch_off - (int32_t)(8 * k));
+    op_m(e, 0, 1, 0x89, 1, RAX, RBP, voff(e, ed->to->argv[k]));
+  }
+}
+
+static void canon_f(em *e, unsigned t) { /* canonicalise a NaN in xmm0 */
+  size_t p;
+  if (t == RCH_F32) { op_r(e, 0, 0, 0x0f2e, 2, 0, 0); p = jcc8(e, CC_NP); mov_ri(e, RAX, 0x7fc00000u); movq_xr(e, 0, RAX); }
+  else { op_r(e, 0x66, 0, 0x0f2e, 2, 0, 0); p = jcc8(e, CC_NP); mov_ri(e, RAX, 0x7ff8000000000000ull); movq_xr(e, 0, RAX); }
+  here8(e, p);
+}
+
+static void lower_call(em *e, const rch_ins *in) {
+  static const int gp[6] = {RDI, RSI, RDX, RCX, R8, R9};
+  const rch_module *m = e->m;
+  const rch_sigdef *sg;
+  uint32_t k, ng = 0, nx = 0, ns = 0, pad;
+  uint8_t kind[256];
+  if (in->op == RCH_OP_CALL) sg = &m->sigs[m->funcs[in->a]->sig]; else sg = &m->sigs[in->aux];
+  if (in->nargs > 256) { e->fail = true; return; }
+  for (k = 0; k < in->nargs; k++) {
+    unsigned t = sg->params[k];
+    if (t == RCH_F32 || t == RCH_F64) kind[k] = nx < 8 ? (uint8_t)(1 + nx++) : 0xff;
+    else kind[k] = ng < 6 ? (uint8_t)(0x20 + ng++) : 0xff;
+    if (kind[k] == 0xff) ns++;
+  }
+  pad = (ns * 8 + 15) & ~15u;
+  if (pad) { rex(e, 1, 0, RSP); u8(e, 0x81); u8(e, 0xec); u32(e, pad); }
+  { uint32_t si = 0;
+    for (k = 0; k < in->nargs; k++) if (kind[k] == 0xff) {
+      ld(e, RAX, in->args[k], EXT_Z);
+      op_m(e, 0, 1, 0x89, 1, RAX, RSP, (int32_t)(8 * si++));
+    }
+  }
+  if (in->op == RCH_OP_CALL_INDIRECT) ld(e, R11, in->a, EXT_Z);
+  for (k = 0; k < in->nargs; k++) {
+    if (kind[k] >= 0x20 && kind[k] != 0xff) ld(e, gp[kind[k] - 0x20], in->args[k], EXT_Z);
+    else if (kind[k] != 0xff) ldx(e, kind[k] - 1, in->args[k]);
+  }
+  mov_ri(e, RAX, nx);
+  if (in->op == RCH_OP_CALL) {
+    u8(e, 0xe8); u32(e, 0);
+    rch_obj_add_reloc(e->o, e->text_sec, e->code->len - 4, RELOC_CALL, e->fsym[in->a], -4);
+  } else {
+    u8(e, 0x41); u8(e, 0xff); u8(e, 0xd3);
+  }
+  if (pad) { rex(e, 1, 0, RSP); u8(e, 0x81); u8(e, 0xc4); u32(e, pad); }
+  if (in->res != RCH_NOVAL) {
+    unsigned rt = e->f->vtype[in->res];
+    if (rt == RCH_F32 || rt == RCH_F64) stx(e, in->res, 0); else st(e, in->res, RAX);
+  }
+}
+
+static void f2i(em *e, const rch_ins *in, bool sgn) {
+  unsigned n = rch_type_bits(in->type), st_ = e->f->vtype[in->a];
+  size_t pnan, pnh, pnl, pdone[4], pge, pjs;
+  size_t nd = 0;
+  uint64_t one = 0x3ff0000000000000ull;
+  ldx(e, 0, in->a);
+  if (st_ == RCH_F32) op_r(e, 0xf3, 0, 0x0f5a, 2, 0, 0); /* cvtss2sd */
+  op_r(e, 0x66, 0, 0x0f2e, 2, 0, 0);
+  pnan = jcc8(e, CC_NP);
+  mov_ri(e, RAX, 0);
+  pdone[nd++] = jmp8(e);
+  here8(e, pnan);
+  if (sgn) {
+    double hi = n == 64 ? 9223372036854775808.0 : (double)((uint64_t)1 << (n - 1)), lo = -hi;
+    uint64_t hb, lb;
+    uint64_t imax = n == 64 ? 0x7fffffffffffffffull : (((uint64_t)1 << (n - 1)) - 1);
+    uint64_t imin = (uint64_t)0 - ((uint64_t)1 << (n - 1));
+    memcpy(&hb, &hi, 8); memcpy(&lb, &lo, 8);
+    mov_ri(e, RAX, hb); movq_xr(e, 1, RAX);
+    op_r(e, 0x66, 0, 0x0f2e, 2, 0, 1);
+    pnh = jcc8(e, CC_B);
+    mov_ri(e, RAX, imax);
+    pdone[nd++] = jmp8(e);
+    here8(e, pnh);
+    mov_ri(e, RAX, lb); movq_xr(e, 1, RAX);
+    op_r(e, 0x66, 0, 0x0f2e, 2, 0, 1);
+    pnl = jcc8(e, CC_A);
+    mov_ri(e, RAX, imin);
+    pdone[nd++] = jmp8(e);
+    here8(e, pnl);
+    op_r(e, 0xf2, 1, 0x0f2c, 2, RAX, 0);
+  } else {
+    double hi = n == 64 ? 18446744073709551616.0 : (double)((uint64_t)1 << n);
+    uint64_t hb, umax = n == 64 ? ~(uint64_t)0 : (((uint64_t)1 << n) - 1);
+    memcpy(&hb, &hi, 8);
+    mov_ri(e, RAX, one); movq_xr(e, 1, RAX);
+    op_r(e, 0x66, 0, 0x0f2e, 2, 0, 1);
+    pge = jcc8(e, CC_AE);
+    mov_ri(e, RAX, 0);
+    pdone[nd++] = jmp8(e);
+    here8(e, pge);
+    mov_ri(e, RAX, hb); movq_xr(e, 1, RAX);
+    op_r(e, 0x66, 0, 0x0f2e, 2, 0, 1);
+    pnh = jcc8(e, CC_B);
+    mov_ri(e, RAX, umax);
+    pdone[nd++] = jmp8(e);
+    here8(e, pnh);
+    if (n < 64) {
+      op_r(e, 0xf2, 1, 0x0f2c, 2, RAX, 0);
+    } else {
+      mov_ri(e, RAX, 0x43e0000000000000ull); movq_xr(e, 1, RAX); /* 2^63 */
+      op_r(e, 0x66, 0, 0x0f2e, 2, 0, 1);
+      pjs = jcc8(e, CC_B);
+      op_r(e, 0xf2, 0, 0x0f5c, 2, 0, 1); /* subsd xmm0, xmm1 */
+      op_r(e, 0xf2, 1, 0x0f2c, 2, RAX, 0);
+      mov_ri(e, RCX, (uint64_t)1 << 63);
+      alu(e, XOR, RAX, RCX);
+      pdone[nd++] = jmp8(e);
+      here8(e, pjs);
+      op_r(e, 0xf2, 1, 0x0f2c, 2, RAX, 0);
+    }
+  }
+  while (nd) here8(e, pdone[--nd]);
+  st(e, in->res, RAX);
+}
+
+static void i2f(em *e, const rch_ins *in, bool sgn) {
+  unsigned dst = in->type, sb = rch_type_bits(e->f->vtype[in->a]);
+  int pfx = dst == RCH_F32 ? 0xf3 : 0xf2;
+  if (sgn || sb < 64) {
+    ld(e, RAX, in->a, sgn ? EXT_S : EXT_Z);
+    op_r(e, pfx, 1, 0x0f2a, 2, 0, RAX);
+  } else {
+    size_t pbig, pdone;
+    ld(e, RAX, in->a, EXT_Z);
+    alu(e, 0x85, RAX, RAX); /* test rax, rax */
+    pbig = jcc8(e, 8);      /* js */
+    op_r(e, pfx, 1, 0x0f2a, 2, 0, RAX);
+    pdone = jmp8(e);
+    here8(e, pbig);
+    mov_rr(e, RCX, RAX);
+    op_r(e, 0, 1, 0xd1, 1, 5, RCX);  /* shr rcx, 1 */
+    mov_ri(e, RDX, 1);
+    alu(e, AND, RAX, RDX);
+    alu(e, OR_, RCX, RAX);
+    op_r(e, pfx, 1, 0x0f2a, 2, 0, RCX);
+    op_r(e, pfx, 0, 0x0f58, 2, 0, 0); /* add s?, self */
+    here8(e, pdone);
+  }
+  stx(e, in->res, 0);
+}
+
+static void lower_ovf(em *e, const rch_ins *in) {
+  unsigned bits = rch_type_bits(in->type), op = in->op;
+  bool sgn = op == RCH_OP_SADD_OVF || op == RCH_OP_SSUB_OVF || op == RCH_OP_SMUL_OVF;
+  ld(e, RAX, in->a, sgn ? EXT_S : EXT_Z);
+  ld(e, RCX, in->b, sgn ? EXT_S : EXT_Z);
+  if (bits == 64) {
+    int cc;
+    switch (op) {
+      case RCH_OP_UADD_OVF: alu(e, ADD, RAX, RCX); cc = CC_B; break;
+      case RCH_OP_USUB_OVF: alu(e, SUB, RAX, RCX); cc = CC_B; break;
+      case RCH_OP_UMUL_OVF: op_r(e, 0, 1, 0xf7, 1, 4, RCX); cc = CC_O; break;
+      case RCH_OP_SADD_OVF: alu(e, ADD, RAX, RCX); cc = CC_O; break;
+      case RCH_OP_SSUB_OVF: alu(e, SUB, RAX, RCX); cc = CC_O; break;
+      default: op_r(e, 0, 1, 0x0faf, 2, RAX, RCX); cc = CC_O; break;
+    }
+    op_r(e, 0, 0, 0x0f90u + (unsigned)cc, 2, 0, RAX);
+  } else {
+    uint64_t mask = ((uint64_t)1 << bits) - 1;
+    switch (op) {
+      case RCH_OP_UADD_OVF: case RCH_OP_SADD_OVF: alu(e, ADD, RAX, RCX); break;
+      case RCH_OP_USUB_OVF: case RCH_OP_SSUB_OVF: alu(e, SUB, RAX, RCX); break;
+      default: op_r(e, 0, 1, 0x0faf, 2, RAX, RCX); break;
+    }
+    if (sgn) {
+      op_r(e, 0, 1, bits == 8 ? 0x0fbeu : bits == 16 ? 0x0fbfu : 0x63u, bits == 32 ? 1 : 2, RCX, RAX);
+      alu(e, CMP, RAX, RCX);
+      op_r(e, 0, 0, 0x0f90u + CC_NE, 2, 0, RAX);
+    } else {
+      mov_ri(e, RCX, mask);
+      alu(e, CMP, RAX, RCX);
+      op_r(e, 0, 0, 0x0f90u + CC_A, 2, 0, RAX);
+    }
+  }
+  op_r(e, 0, 0, 0x0fb6, 2, RAX, RAX);
+  st(e, in->res, RAX);
+}
+
+
+static int cmp_cc(unsigned op) {
+  switch (op) {
+    case RCH_OP_EQ: return CC_E;
+    case RCH_OP_NE: return CC_NE;
+    case RCH_OP_ULT: return CC_B;
+    case RCH_OP_ULE: return CC_BE;
+    case RCH_OP_SLT: return CC_L;
+    default: return CC_LE;
+  }
+}
+
+static void amem(em *e, bool lock, unsigned nb, uint32_t op8, uint32_t opw, int n, int reg) {
+  if (lock) u8(e, 0xf0);
+  op_m(e, nb == 2 ? 0x66 : 0, nb == 8 ? 1 : 0, nb == 1 ? op8 : opw, n, reg, RCX, 0);
+}
+
+static void align_check(em *e, unsigned nb) {
+  if (nb <= 1) return;
+  op_r(e, 0, 0, 0xf6, 1, 0, RCX);
+  u8(e, nb - 1);
+  TRAP_AL_IF(e, CC_NE);
+}
+
+static size_t jcc32(em *e, int cc) {
+  u8(e, 0x0f); u8(e, 0x80u + (unsigned)cc); u32(e, 0);
+  return e->code->len - 4;
+}
+static void here32(em *e, size_t p) { rch_buf_patch32(e->code, p, (uint32_t)(e->code->len - (p + 4))); }
+
+static void test_rax(em *e) { alu(e, 0x85, RAX, RAX); }
+
+static bool lower_ins(em *e, const rch_ins *in, uint32_t bi, uint32_t nblocks) {
+  unsigned t = in->type, bits = rch_type_bits(t);
+  uint32_t k;
+  switch (in->op) {
+    case RCH_OP_ADD: case RCH_OP_SUB: case RCH_OP_MUL: case RCH_OP_AND: case RCH_OP_OR: case RCH_OP_XOR:
+      ld(e, RAX, in->a, EXT_Z); ld(e, RCX, in->b, EXT_Z);
+      switch (in->op) {
+        case RCH_OP_ADD: alu(e, ADD, RAX, RCX); break;
+        case RCH_OP_SUB: alu(e, SUB, RAX, RCX); break;
+        case RCH_OP_MUL: op_r(e, 0, 1, 0x0faf, 2, RAX, RCX); break;
+        case RCH_OP_AND: alu(e, AND, RAX, RCX); break;
+        case RCH_OP_OR: alu(e, OR_, RAX, RCX); break;
+        default: alu(e, XOR, RAX, RCX); break;
+      }
+      st(e, in->res, RAX);
+      return true;
+    case RCH_OP_SHL: case RCH_OP_LSHR: case RCH_OP_ASHR:
+      ld(e, RAX, in->a, in->op == RCH_OP_ASHR ? EXT_S : EXT_Z); ld(e, RCX, in->b, EXT_Z);
+      op_r(e, 0, 0, 0x81, 1, 4, RCX); u32(e, bits - 1);
+      op_r(e, 0, 1, 0xd3, 1, in->op == RCH_OP_SHL ? 4 : in->op == RCH_OP_LSHR ? 5 : 7, RAX);
+      st(e, in->res, RAX);
+      return true;
+    case RCH_OP_UDIV: case RCH_OP_UREM:
+      ld(e, RAX, in->a, EXT_Z); ld(e, RCX, in->b, EXT_Z);
+      alu(e, 0x85, RCX, RCX);
+      TRAP_DIV_IF(e, CC_E);
+      op_r(e, 0, 0, 0x31, 1, RDX, RDX);
+      op_r(e, 0, 1, 0xf7, 1, 6, RCX);
+      st(e, in->res, in->op == RCH_OP_UDIV ? RAX : RDX);
+      return true;
+    case RCH_OP_SDIV: case RCH_OP_SREM: {
+      size_t p;
+      ld(e, RAX, in->a, EXT_S); ld(e, RCX, in->b, EXT_S);
+      alu(e, 0x85, RCX, RCX);
+      TRAP_DIV_IF(e, CC_E);
+      mov_ri(e, RDX, (uint64_t)0 - ((uint64_t)1 << (bits - 1)));
+      alu(e, CMP, RAX, RDX);
+      p = jcc8(e, CC_NE);
+      op_r(e, 0, 1, 0x83, 1, 7, RCX); u8(e, 0xff);
+      TRAP_DIV_IF(e, CC_E);
+      here8(e, p);
+      u8(e, 0x48); u8(e, 0x99);
+      op_r(e, 0, 1, 0xf7, 1, 7, RCX);
+      st(e, in->res, in->op == RCH_OP_SDIV ? RAX : RDX);
+      return true;
+    }
+    case RCH_OP_NEG: case RCH_OP_NOT:
+      ld(e, RAX, in->a, EXT_Z);
+      op_r(e, 0, 1, 0xf7, 1, in->op == RCH_OP_NEG ? 3 : 2, RAX);
+      st(e, in->res, RAX);
+      return true;
+    case RCH_OP_EQ: case RCH_OP_NE: case RCH_OP_ULT: case RCH_OP_ULE: case RCH_OP_SLT: case RCH_OP_SLE: {
+      int ext = (in->op == RCH_OP_SLT || in->op == RCH_OP_SLE) ? EXT_S : EXT_Z;
+      ld(e, RAX, in->a, ext); ld(e, RCX, in->b, ext);
+      alu(e, CMP, RAX, RCX);
+      op_r(e, 0, 0, 0x0f90u + (unsigned)cmp_cc(in->op), 2, 0, RAX);
+      op_r(e, 0, 0, 0x0fb6, 2, RAX, RAX);
+      st(e, in->res, RAX);
+      return true;
+    }
+    case RCH_OP_FADD: case RCH_OP_FSUB: case RCH_OP_FMUL: case RCH_OP_FDIV: {
+      uint32_t opc = in->op == RCH_OP_FADD ? 0x0f58 : in->op == RCH_OP_FSUB ? 0x0f5c : in->op == RCH_OP_FMUL ? 0x0f59 : 0x0f5e;
+      ldx(e, 0, in->a);
+      op_m(e, t == RCH_F32 ? 0xf3 : 0xf2, 0, opc, 2, 0, RBP, voff(e, in->b));
+      canon_f(e, t);
+      stx(e, in->res, 0);
+      return true;
+    }
+    case RCH_OP_FNEG:
+      ld(e, RAX, in->a, EXT_Z);
+      if (t == RCH_F32) { op_r(e, 0, 0, 0x81, 1, 6, RAX); u32(e, 0x80000000u); }
+      else { mov_ri(e, RCX, (uint64_t)1 << 63); alu(e, XOR, RAX, RCX); }
+      st(e, in->res, RAX);
+      return true;
+    case RCH_OP_FCMP_EQ: case RCH_OP_FCMP_LT: case RCH_OP_FCMP_LE: case RCH_OP_FCMP_UNO: {
+      int pfx = t == RCH_F32 ? 0 : 0x66;
+      uint32_t x = in->op == RCH_OP_FCMP_LT || in->op == RCH_OP_FCMP_LE ? in->b : in->a;
+      uint32_t y = x == in->a ? in->b : in->a;
+      ldx(e, 0, x);
+      op_m(e, pfx, 0, 0x0f2e, 2, 0, RBP, voff(e, y));
+      switch (in->op) {
+        case RCH_OP_FCMP_EQ:
+          op_r(e, 0, 0, 0x0f90u + CC_E, 2, 0, RAX);
+          op_r(e, 0, 0, 0x0f90u + CC_NP, 2, 0, RCX);
+          op_r(e, 0, 0, 0x20, 1, RCX, RAX);
+          break;
+        case RCH_OP_FCMP_LT: op_r(e, 0, 0, 0x0f90u + CC_A, 2, 0, RAX); break;
+        case RCH_OP_FCMP_LE: op_r(e, 0, 0, 0x0f90u + CC_AE, 2, 0, RAX); break;
+        default: op_r(e, 0, 0, 0x0f90u + CC_P, 2, 0, RAX); break;
+      }
+      op_r(e, 0, 0, 0x0fb6, 2, RAX, RAX);
+      st(e, in->res, RAX);
+      return true;
+    }
+    case RCH_OP_ZEXT: case RCH_OP_TRUNC: case RCH_OP_BITCAST: case RCH_OP_PTRTOINT: case RCH_OP_INTTOPTR:
+      ld(e, RAX, in->a, EXT_Z); st(e, in->res, RAX);
+      return true;
+    case RCH_OP_SEXT: ld(e, RAX, in->a, EXT_S); st(e, in->res, RAX); return true;
+    case RCH_OP_FPTOSI: f2i(e, in, true); return true;
+    case RCH_OP_FPTOUI: f2i(e, in, false); return true;
+    case RCH_OP_SITOFP: i2f(e, in, true); return true;
+    case RCH_OP_UITOFP: i2f(e, in, false); return true;
+    case RCH_OP_FPEXT:
+      ldx(e, 0, in->a); op_r(e, 0xf3, 0, 0x0f5a, 2, 0, 0); canon_f(e, RCH_F64); stx(e, in->res, 0);
+      return true;
+    case RCH_OP_FPTRUNC:
+      ldx(e, 0, in->a); op_r(e, 0xf2, 0, 0x0f5a, 2, 0, 0); canon_f(e, RCH_F32); stx(e, in->res, 0);
+      return true;
+    case RCH_OP_LOAD:
+      ld(e, RCX, in->a, EXT_Z);
+      ld_mem(e, RAX, RCX, 0, tbytes(t), EXT_Z);
+      st(e, in->res, RAX);
+      return true;
+    case RCH_OP_STORE:
+      ld(e, RCX, in->a, EXT_Z); ld(e, RAX, in->b, EXT_Z);
+      st_mem(e, RCX, 0, RAX, tbytes(t));
+      return true;
+    case RCH_OP_SLOTADDR:
+      op_m(e, 0, 1, 0x8d, 1, RAX, RBP, e->slot_off[in->a]);
+      st(e, in->res, RAX);
+      return true;
+    case RCH_OP_GLOBALADDR:
+      if (!(in->a & RCH_SYM_FUNC_BIT) && (e->m->globals[in->a].flags & RCH_GF_TLS)) {
+        rch_diag_add(e->dl, "E0001", RCH_SEV_ERROR, (int32_t)e->f->index, -1, -1, "thread-local globals are not supported by this backend yet");
+        e->fail = true;
+        return false;
+      }
+      sym_addr(e, RAX, in->a);
+      st(e, in->res, RAX);
+      return true;
+    case RCH_OP_MEMCPY:
+      ld(e, RDI, in->a, EXT_Z); ld(e, RSI, in->b, EXT_Z); ld(e, RCX, in->c, EXT_Z);
+      u8(e, 0xf3); u8(e, 0xa4);
+      return true;
+    case RCH_OP_MEMSET:
+      ld(e, RDI, in->a, EXT_Z); ld(e, RAX, in->b, EXT_Z); ld(e, RCX, in->c, EXT_Z);
+      u8(e, 0xf3); u8(e, 0xaa);
+      return true;
+    case RCH_OP_PTRADD:
+      ld(e, RAX, in->a, EXT_Z); ld(e, RCX, in->b, EXT_S);
+      alu(e, ADD, RAX, RCX);
+      st(e, in->res, RAX);
+      return true;
+    case RCH_OP_BR:
+      edge_moves(e, &in->edges[0]);
+      if (in->edges[0].to->scratch != bi + 1) jmp_block(e, in->edges[0].to->scratch);
+      return true;
+    case RCH_OP_BRIF: {
+      size_t p;
+      ld(e, RAX, in->a, EXT_Z);
+      test_rax(e);
+      p = jcc32(e, CC_E);
+      edge_moves(e, &in->edges[0]);
+      jmp_block(e, in->edges[0].to->scratch);
+      here32(e, p);
+      edge_moves(e, &in->edges[1]);
+      if (in->edges[1].to->scratch != bi + 1) jmp_block(e, in->edges[1].to->scratch);
+      return true;
+    }
+    case RCH_OP_SWITCH:
+      ld(e, RAX, in->a, EXT_Z);
+      for (k = 0; k + 1 < in->nedges; k++) {
+        size_t p;
+        mov_ri(e, RCX, in->cases[k] & rch_type_mask(t));
+        alu(e, CMP, RAX, RCX);
+        p = jcc32(e, CC_NE);
+        edge_moves(e, &in->edges[k + 1]);
+        jmp_block(e, in->edges[k + 1].to->scratch);
+        here32(e, p);
+      }
+      edge_moves(e, &in->edges[0]);
+      if (in->edges[0].to->scratch != bi + 1) jmp_block(e, in->edges[0].to->scratch);
+      return true;
+    case RCH_OP_RET:
+      if (in->a != RCH_NOVAL) {
+        unsigned rt = e->f->vtype[in->a];
+        if (rt == RCH_F32 || rt == RCH_F64) ldx(e, 0, in->a); else ld(e, RAX, in->a, EXT_Z);
+      }
+      u8(e, 0xc9); u8(e, 0xc3);
+      return true;
+    case RCH_OP_UNREACHABLE: u8(e, 0x0f); u8(e, 0x0b); return true;
+    case RCH_OP_TRAP: mov_ri(e, RAX, in->a); u8(e, 0x0f); u8(e, 0x0b); return true;
+    case RCH_OP_CALL: case RCH_OP_CALL_INDIRECT: lower_call(e, in); return true;
+    case RCH_OP_SELECT:
+      ld(e, RCX, in->a, EXT_Z); ld(e, RAX, in->b, EXT_Z); ld(e, RDX, in->c, EXT_Z);
+      alu(e, 0x85, RCX, RCX);
+      op_r(e, 0, 1, 0x0f44, 2, RAX, RDX);
+      st(e, in->res, RAX);
+      return true;
+    case RCH_OP_ICONST: case RCH_OP_FCONST:
+      mov_ri(e, RAX, rch_ins_imm64(in));
+      st(e, in->res, RAX);
+      return true;
+    case RCH_OP_UADD_OVF: case RCH_OP_SADD_OVF: case RCH_OP_USUB_OVF: case RCH_OP_SSUB_OVF:
+    case RCH_OP_UMUL_OVF: case RCH_OP_SMUL_OVF:
+      lower_ovf(e, in);
+      return true;
+    case RCH_OP_ALOAD: {
+      unsigned nb = tbytes(t);
+      ld(e, RCX, in->a, EXT_Z);
+      align_check(e, nb);
+      ld_mem(e, RAX, RCX, 0, nb, EXT_Z);
+      st(e, in->res, RAX);
+      return true;
+    }
+    case RCH_OP_ASTORE: {
+      unsigned nb = tbytes(t);
+      ld(e, RCX, in->a, EXT_Z); ld(e, RAX, in->b, EXT_Z);
+      align_check(e, nb);
+      amem(e, false, nb, 0x86, 0x87, 1, RAX);
+      return true;
+    }
+    case RCH_OP_ARMW_XCHG: case RCH_OP_ARMW_ADD: case RCH_OP_ARMW_SUB: case RCH_OP_ARMW_AND:
+    case RCH_OP_ARMW_OR: case RCH_OP_ARMW_XOR: {
+      unsigned nb = tbytes(t);
+      ld(e, RCX, in->a, EXT_Z); ld(e, RAX, in->b, EXT_Z);
+      align_check(e, nb);
+      if (in->op == RCH_OP_ARMW_XCHG) amem(e, false, nb, 0x86, 0x87, 1, RAX);
+      else if (in->op == RCH_OP_ARMW_ADD) amem(e, true, nb, 0x0fc0, 0x0fc1, 2, RAX);
+      else if (in->op == RCH_OP_ARMW_SUB) {
+        op_r(e, 0, 1, 0xf7, 1, 3, RAX);
+        amem(e, true, nb, 0x0fc0, 0x0fc1, 2, RAX);
+      } else {
+        size_t loop;
+        mov_rr(e, RDX, RAX);
+        ld_mem(e, RAX, RCX, 0, nb, EXT_Z);
+        loop = e->code->len;
+        mov_rr(e, R8, RAX);
+        alu(e, in->op == RCH_OP_ARMW_AND ? AND : in->op == RCH_OP_ARMW_OR ? OR_ : XOR, R8, RDX);
+        amem(e, true, nb, 0x0fb0, 0x0fb1, 2, R8);
+        back8(e, CC_NE, loop);
+      }
+      st(e, in->res, RAX);
+      return true;
+    }
+    case RCH_OP_ACAS: {
+      unsigned nb = tbytes(t);
+      ld(e, RCX, in->a, EXT_Z); ld(e, RAX, in->b, EXT_Z); ld(e, RDX, in->c, EXT_Z);
+      align_check(e, nb);
+      amem(e, true, nb, 0x0fb0, 0x0fb1, 2, RDX);
+      st(e, in->res, RAX);
+      return true;
+    }
+    case RCH_OP_FENCE: u8(e, 0x0f); u8(e, 0xae); u8(e, 0xf0); return true;
+    default:
+      rch_diag_add(e->dl, "E0002", RCH_SEV_ERROR, (int32_t)e->f->index, -1, -1, "unsupported opcode 0x%04x", in->op);
+      e->fail = true;
+      return false;
+  }
+  (void)nblocks;
+}
+
+/* --------------------------------------------------------- functions */
+
+static void emit_func(em *e, rch_func *f) {
+  static const int gp[6] = {RDI, RSI, RDX, RCX, R8, R9};
+  const rch_sigdef *sg = &e->m->sigs[f->sig];
+  size_t start, bi, maxn = 0, q;
+  int64_t cur;
+  uint32_t k, ng = 0, nx = 0, ns = 0;
+  int32_t frame;
+  e->f = f;
+  e->nfix = e->ndiv = e->nal = 0;
+  e->block_off = rch_arena_alloc(&e->m->arena, f->nblocks * sizeof(size_t), 8);
+  e->slot_off = rch_arena_alloc(&e->m->arena, (f->nslots + 1) * sizeof(int32_t), 4);
+  for (bi = 0; bi < f->nblocks; bi++) {
+    const rch_block *b = f->blocks[bi];
+    f->blocks[bi]->scratch = (uint32_t)bi;
+    for (q = 0; q < b->nins; q++) {
+      const rch_ins *in = &b->ins[q];
+      uint32_t z;
+      for (z = 0; z < in->nedges; z++) if (in->edges[z].nargs > maxn) maxn = in->edges[z].nargs;
+    }
+  }
+  cur = 8 * (int64_t)f->nvals;
+  for (q = 0; q < f->nslots; q++) {
+    uint32_t al = f->slots[q].align ? f->slots[q].align : 1;
+    if (al > 16) {
+      rch_diag_add(e->dl, "E0003", RCH_SEV_ERROR, (int32_t)f->index, -1, -1, "stack slot alignment above 16 is not supported");
+      e->fail = true;
+      return;
+    }
+    cur += (int64_t)f->slots[q].size;
+    cur = (cur + al - 1) / al * al;
+    e->slot_off[q] = (int32_t)-cur;
+  }
+  cur += 8 * (int64_t)maxn;
+  e->scratch_off = (int32_t)-(cur - 8 * (int64_t)maxn + 8);
+  frame = (int32_t)((cur + 15) & ~15);
+  if (cur > 0x3fffffff) { e->fail = true; return; }
+
+  while (e->code->len % 16) u8(e, 0x90);
+  start = e->code->len;
+  u8(e, 0x55);
+  u8(e, 0x48); u8(e, 0x89); u8(e, 0xe5);
+  for (k = 4096; (int32_t)k < frame; k += 4096) {
+    op_m(e, 0, 1, 0x83, 1, 1, RSP, -(int32_t)k); u8(e, 0); /* or qword [rsp-k], 0 : touch guard pages */
+  }
+  if (frame) { rex(e, 1, 0, RSP); u8(e, 0x81); u8(e, 0xec); u32(e, (uint32_t)frame); }
+  if (f->nblocks) {
+    const rch_block *eb = f->blocks[0];
+    for (k = 0; k < eb->nargs; k++) {
+      unsigned t = f->vtype[eb->argv[k]];
+      int32_t off = voff(e, eb->argv[k]);
+      if (t == RCH_F32 || t == RCH_F64) {
+        if (nx < 8) op_m(e, t == RCH_F32 ? 0xf3 : 0xf2, 0, 0x0f11, 2, (int)nx++, RBP, off);
+        else { op_m(e, 0, 1, 0x8b, 1, RAX, RBP, 16 + 8 * (int32_t)ns++); op_m(e, 0, 1, 0x89, 1, RAX, RBP, off); }
+      } else if (ng < 6) {
+        st_mem(e, RBP, off, gp[ng++], tbytes(t));
+      } else {
+        op_m(e, 0, 1, 0x8b, 1, RAX, RBP, 16 + 8 * (int32_t)ns++);
+        op_m(e, 0, 1, 0x89, 1, RAX, RBP, off);
+      }
+    }
+  }
+  (void)sg;
+  for (bi = 0; bi < f->nblocks; bi++) {
+    const rch_block *b = f->blocks[bi];
+    e->block_off[bi] = e->code->len;
+    for (q = 0; q < b->nins && !e->fail; q++) lower_ins(e, &b->ins[q], (uint32_t)bi, (uint32_t)f->nblocks);
+    if (e->fail) return;
+  }
+  for (q = 0; q < e->nfix; q++)
+    rch_buf_patch32(e->code, e->fixes[q].pos, (uint32_t)(e->block_off[e->fixes[q].target] - (e->fixes[q].pos + 4)));
+  if (e->ndiv) {
+    for (q = 0; q < e->ndiv; q++) rch_buf_patch32(e->code, e->div_fix[q], (uint32_t)(e->code->len - (e->div_fix[q] + 4)));
+    mov_ri(e, RAX, RCH_TRAP_DIV); u8(e, 0x0f); u8(e, 0x0b);
+  }
+  if (e->nal) {
+    for (q = 0; q < e->nal; q++) rch_buf_patch32(e->code, e->al_fix[q], (uint32_t)(e->code->len - (e->al_fix[q] + 4)));
+    mov_ri(e, RAX, RCH_TRAP_UNALIGNED); u8(e, 0x0f); u8(e, 0x0b);
+  }
+  {
+    obj_sym *s = &e->o->syms[e->fsym[f->index]];
+    s->sec = e->text_sec;
+    s->value = start;
+    s->size = e->code->len - start;
+  }
+}
+
+/* ------------------------------------------------------------- module */
+
+static obj_bind bind_of(unsigned link) {
+  if (link == RCH_LINK_INTERNAL) return BIND_LOCAL;
+  if (link == RCH_LINK_WEAK || link == RCH_LINK_COMDAT) return BIND_WEAK;
+  return BIND_GLOBAL;
+}
+
+rch_status rch_x86_64_emit(rch_module *m, int os, unsigned options, rch_obj **out, rch_diag_list *dl) {
+  em E, *e = &E;
+  rch_obj *o;
+  size_t i, q;
+  int32_t sec_data = -1, sec_ro = -1, sec_bss = -1;
+  (void)options;
+  if (os != OS_LINUX) {
+    rch_diag_add(dl, "E0004", RCH_SEV_ERROR, -1, -1, -1, "only the Linux ELF object format is supported by this backend");
+    return RCH_ERR_TARGET;
+  }
+  memset(e, 0, sizeof *e);
+  o = rch_obj_new(m->host, ARCH_X86_64, os);
+  if (!o) return RCH_ERR_NOMEM;
+  e->m = m; e->o = o; e->dl = dl;
+  e->text_sec = rch_obj_add_section(o, ".text", SEC_TEXT, SECF_READ | SECF_EXEC | SECF_ALLOC, 16);
+  e->fsym = rch_arena_alloc(&m->arena, (m->nfuncs + 1) * sizeof(int32_t), 4);
+  e->gsym = rch_arena_alloc(&m->arena, (m->nglobals + 1) * sizeof(int32_t), 4);
+
+  /* data */
+  for (i = 0; i < m->nglobals; i++) {
+    rch_global *g = &m->globals[i];
+    int32_t *sp;
+    uint64_t off, al = g->align ? g->align : 1;
+    int32_t sec;
+    if (g->link == RCH_LINK_EXTERN_DECL) {
+      e->gsym[i] = rch_obj_add_symbol(o, g->name, -1, 0, 0, BIND_GLOBAL, SYM_DATA, g->vis);
+      continue;
+    }
+    if (g->flags & RCH_GF_TLS) {
+      rch_diag_add(dl, "E0001", RCH_SEV_ERROR, -1, -1, -1, "thread-local global '%s' is not supported by this backend yet", g->name);
+      rch_v1_obj_free(o);
+      return RCH_ERR_SELECT;
+    }
+    if (g->section) {
+      sec = rch_obj_find_section(o, g->section);
+      if (sec < 0) sec = rch_obj_add_section(o, g->section, SEC_CUSTOM, SECF_READ | ((g->flags & RCH_GF_CONST) ? 0 : SECF_WRITE) | SECF_ALLOC, (uint32_t)al);
+    } else if (g->flags & RCH_GF_CONST) {
+      if (sec_ro < 0) sec_ro = rch_obj_add_section(o, ".rodata", SEC_RODATA, SECF_READ | SECF_ALLOC, 1);
+      sec = sec_ro;
+    } else if (g->has_init) {
+      if (sec_data < 0) sec_data = rch_obj_add_section(o, ".data", SEC_DATA, SECF_READ | SECF_WRITE | SECF_ALLOC, 1);
+      sec = sec_data;
+    } else {
+      if (sec_bss < 0) sec_bss = rch_obj_add_section(o, ".bss", SEC_BSS, SECF_READ | SECF_WRITE | SECF_ALLOC, 1);
+      sec = sec_bss;
+    }
+    if (al > o->secs[sec].align) o->secs[sec].align = (uint32_t)al;
+    if (o->secs[sec].kind == SEC_BSS) {
+      off = (o->secs[sec].bss_size + al - 1) / al * al;
+      o->secs[sec].bss_size = off + g->size;
+    } else {
+      rch_buf_align(&o->secs[sec].data, (size_t)al);
+      off = o->secs[sec].data.len;
+      if (g->has_init && g->init_len) rch_buf_put(&o->secs[sec].data, g->init, (size_t)(g->init_len < g->size ? g->init_len : g->size));
+      if (g->has_init && g->init_len < g->size) rch_buf_zero(&o->secs[sec].data, (size_t)(g->size - g->init_len));
+      else if (!g->has_init) rch_buf_zero(&o->secs[sec].data, (size_t)g->size);
+    }
+    sp = &e->gsym[i];
+    *sp = rch_obj_add_symbol(o, g->name, sec, off, g->size, bind_of(g->link), SYM_DATA, g->vis);
+  }
+  for (i = 0; i < m->nfuncs; i++) {
+    rch_func *f = m->funcs[i];
+    bool def = f->nblocks && f->link != RCH_LINK_EXTERN_DECL;
+    e->fsym[i] = rch_obj_add_symbol(o, f->name, -1, 0, 0, def ? bind_of(f->link) : BIND_GLOBAL, SYM_FUNC, f->vis);
+  }
+  /* global relocations (need all symbols) */
+  for (i = 0; i < m->nglobals; i++) {
+    rch_global *g = &m->globals[i];
+    const obj_sym *gs;
+    if (g->link == RCH_LINK_EXTERN_DECL) continue;
+    gs = &o->syms[e->gsym[i]];
+    for (q = 0; q < g->nrelocs; q++) {
+      uint32_t tg = g->relocs[q].target;
+      int32_t ts = (tg & RCH_SYM_FUNC_BIT) ? e->fsym[tg & ~RCH_SYM_FUNC_BIT] : e->gsym[tg];
+      rch_obj_add_reloc(o, gs->sec, gs->value + g->relocs[q].off, RELOC_ABS64, ts, g->relocs[q].addend);
+    }
+  }
+  e->code = &o->secs[e->text_sec].data; /* sections are all created: the array no longer moves */
+  for (i = 0; i < m->nfuncs; i++) {
+    rch_func *f = m->funcs[i];
+    if (!f->nblocks || f->link == RCH_LINK_EXTERN_DECL) continue;
+    if (m->sigs[f->sig].cc == RCH_CC_WIN64) {
+      rch_diag_add(dl, "E0005", RCH_SEV_ERROR, (int32_t)i, -1, -1, "win64 calling convention is not supported on this target");
+      rch_v1_obj_free(o);
+      return RCH_ERR_TARGET;
+    }
+    emit_func(e, f);
+    if (e->fail) { rch_v1_obj_free(o); return RCH_ERR_SELECT; }
+  }
+  rch_obj_add_section(o, ".note.GNU-stack", SEC_NOTE_STACK, 0, 1);
+  *out = o;
+  return RCH_OK;
+}
