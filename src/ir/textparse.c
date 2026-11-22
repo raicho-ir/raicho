@@ -23,6 +23,17 @@ typedef struct vent {
   bool defined;
 } vent;
 
+typedef struct barg {
+  const char *name;
+  size_t n;
+  uint32_t id;
+} barg;
+
+typedef struct blkargs {
+  barg *v;
+  uint32_t cnt;
+} blkargs;
+
 typedef struct parser {
   const rch_host_t *host;
   rch_module *m;
@@ -36,6 +47,8 @@ typedef struct parser {
   rch_block *cur;
   vent *vt;
   size_t vcap, vcount;
+  blkargs *bargs; /* per block: block-argument names are scoped to their block */
+  size_t nbargs, capbargs;
   const char *lastfail;
 } parser;
 
@@ -277,7 +290,14 @@ static vent *vlookup(parser *p, const char *s, size_t n, bool create) {
 
 /* returns the value id for a name, creating a pending value if unseen */
 static uint32_t vref(parser *p, const tok *t) {
-  vent *e = vlookup(p, t->s, t->n, true);
+  vent *e;
+  if (p->cur && p->cur->id < p->nbargs) {
+    const blkargs *ba = &p->bargs[p->cur->id];
+    uint32_t q;
+    for (q = 0; q < ba->cnt; q++)
+      if (ba->v[q].n == t->n && !memcmp(ba->v[q].name, t->s, t->n)) return ba->v[q].id;
+  }
+  e = vlookup(p, t->s, t->n, true);
   if (e->id == RCH_NOVAL) e->id = rch_func_newval(p->f, 0);
   return e->id;
 }
@@ -900,6 +920,7 @@ static bool parse_body(parser *p, rch_func *f) {
   p->cur = NULL;
   p->vt = NULL;
   p->vcap = p->vcount = 0;
+  p->nbargs = 0;
   adv(p); /* '{' */
   /* pre-scan: slots and block headers */
   save = p->pos;
@@ -945,13 +966,29 @@ static bool parse_body(parser *p, rch_func *f) {
       if (!expect(p, ':')) return false;
       b = rch_block_create(f, na, types);
       b->label = rch_arena_strndup(&p->m->arena, t->s, t->n);
-      { uint32_t q;
+      {
+        uint32_t q, z;
+        blkargs *ba;
+        if (b->id >= p->capbargs) {
+          size_t nc = p->capbargs ? p->capbargs * 2 : 64;
+          blkargs *nb2;
+          while (nc <= b->id) nc *= 2;
+          nb2 = rch_arena_alloc(&p->ta, nc * sizeof(blkargs), 8);
+          if (p->nbargs) memcpy(nb2, p->bargs, p->nbargs * sizeof(blkargs));
+          p->bargs = nb2;
+          p->capbargs = nc;
+        }
+        while (p->nbargs <= b->id) p->nbargs++;
+        ba = &p->bargs[b->id];
+        ba->cnt = na;
+        ba->v = rch_arena_alloc(&p->ta, (na ? na : 1) * sizeof(barg), 8);
         for (q = 0; q < na; q++) {
-          vent *e = vlookup(p, args[q]->s, args[q]->n, true);
-          if (e->defined) { ERR(p, "P0005", args[q], "value defined twice"); return false; }
-          e->id = b->argv[q];
-          e->defined = true;
-          rch_v1_value_set_name(f, e->id, tokname(p, args[q]));
+          for (z = 0; z < q; z++)
+            if (ba->v[z].n == args[q]->n && !memcmp(ba->v[z].name, args[q]->s, args[q]->n)) { ERR(p, "P0005", args[q], "block argument defined twice"); return false; }
+          ba->v[q].name = args[q]->s;
+          ba->v[q].n = args[q]->n;
+          ba->v[q].id = b->argv[q];
+          rch_v1_value_set_name(f, b->argv[q], tokname(p, args[q]));
         }
       }
       continue;
