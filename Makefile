@@ -2,7 +2,7 @@
 CC      ?= cc
 AR      ?= ar
 CFLAGS  ?= -O2
-WARN    ?= -Wall -Wextra -Wno-unused-parameter -Wno-sign-compare
+WARN    ?= -ffp-contract=off -Wall -Wextra -Wno-unused-parameter -Wno-sign-compare
 CSTD    := -std=c11
 INC     := -Iinclude -Isrc
 ALL_CFLAGS = $(CSTD) $(WARN) $(INC) $(CFLAGS)

@@ -360,6 +360,7 @@ rch_interp *rch_v1_interp_new(const rch_module *m);
 void rch_v1_interp_free(rch_interp *it);
 void rch_v1_interp_set_fuel(rch_interp *it, uint64_t fuel);
 void rch_v1_interp_set_extern(rch_interp *it, const char *name, rch_extern_fn fn, void *ctx);
+uint64_t rch_v1_interp_memhash(const rch_interp *it); /* FNV-1a over all globals */
 rch_status rch_v1_interp_run(rch_interp *it, const char *func, const uint64_t *args, size_t nargs,
                              rch_run_result *res);
 
@@ -422,6 +423,7 @@ void rch_v1_jit_free(rch_jit *j);
 #define rch_host_default rch_v1_host_default
 #define rch_iconst rch_v1_iconst
 #define rch_interp_free rch_v1_interp_free
+#define rch_interp_memhash rch_v1_interp_memhash
 #define rch_interp_new rch_v1_interp_new
 #define rch_interp_run rch_v1_interp_run
 #define rch_interp_set_extern rch_v1_interp_set_extern
