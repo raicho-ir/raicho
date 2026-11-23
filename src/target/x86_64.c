@@ -18,6 +18,8 @@ typedef struct fix {
   uint32_t target;
 } fix;
 
+typedef struct lrow { size_t off; uint32_t loc; } lrow;
+
 typedef struct em {
   rch_module *m;
   rch_obj *o;
@@ -36,6 +38,9 @@ typedef struct em {
   int32_t scratch_off;
   int32_t slot_base;
   int32_t *slot_off;
+  lrow *lines;
+  size_t nlines, caplines;
+  uint32_t last_loc;
   int8_t *vreg;           /* value -> callee-saved register, or -1 */
   int nsaved;
   int saved_reg[5];
@@ -776,6 +781,7 @@ static void emit_func(em *e, rch_func *f) {
   int32_t frame;
   e->f = f;
   e->nfix = e->ndiv = e->nal = 0;
+  e->last_loc = 0;
   e->block_off = rch_arena_alloc(&e->m->arena, f->nblocks * sizeof(size_t), 8);
   e->slot_off = rch_arena_alloc(&e->m->arena, (f->nslots + 1) * sizeof(int32_t), 4);
   for (bi = 0; bi < f->nblocks; bi++) {
@@ -808,6 +814,20 @@ static void emit_func(em *e, rch_func *f) {
 
   while (e->code->len % 16) u8(e, 0x90);
   start = e->code->len;
+  { /* attribute the prologue to the function's first source line */
+    size_t zb, zq;
+    for (zb = 0; zb < f->nblocks && !e->last_loc; zb++)
+      for (zq = 0; zq < f->blocks[zb]->nins; zq++) {
+        uint32_t lc = f->blocks[zb]->ins[zq].loc;
+        if (lc && lc < e->m->nlocs) {
+          lrow row;
+          row.off = start; row.loc = lc;
+          RCH_PUSH(&e->m->arena, e->lines, e->nlines, e->caplines, row);
+          e->last_loc = lc;
+          break;
+        }
+      }
+  }
   u8(e, 0x55);
   u8(e, 0x48); u8(e, 0x89); u8(e, 0xe5);
   for (k = 4096; (int32_t)k < frame; k += 4096) {
@@ -839,7 +859,16 @@ static void emit_func(em *e, rch_func *f) {
   for (bi = 0; bi < f->nblocks; bi++) {
     const rch_block *b = f->blocks[bi];
     e->block_off[bi] = e->code->len;
-    for (q = 0; q < b->nins && !e->fail; q++) lower_ins(e, &b->ins[q], (uint32_t)bi, (uint32_t)f->nblocks);
+    for (q = 0; q < b->nins && !e->fail; q++) {
+      uint32_t lc = b->ins[q].loc;
+      if (lc && lc != e->last_loc && lc < e->m->nlocs) {
+        lrow row;
+        row.off = e->code->len; row.loc = lc;
+        RCH_PUSH(&e->m->arena, e->lines, e->nlines, e->caplines, row);
+        e->last_loc = lc;
+      }
+      lower_ins(e, &b->ins[q], (uint32_t)bi, (uint32_t)f->nblocks);
+    }
     if (e->fail) return;
   }
   for (q = 0; q < e->nfix; q++)
@@ -899,6 +928,96 @@ static void emit_ehframe(em *e) {
     end = b->len;
     rch_buf_patch32(b, at, (uint32_t)(end - at - 4));
   }
+}
+
+
+/* DWARF 5: .debug_line, .debug_abbrev and .debug_info (one compile unit with a
+ * subprogram per function), so that addr2line and debuggers can map machine
+ * code back to the IR's source locations. */
+static void put_uleb(rch_buf *b, uint64_t v) { rch_buf_uleb(b, v); }
+
+static void emit_debug(em *e) {
+  rch_module *m = e->m;
+  int32_t tsym, sl, si, sa, lsym;
+  rch_buf *b;
+  size_t i, hdr_len_at, prog_start, cur_line = 1, cur_col = 0, prev_off, first, ulen;
+  uint32_t cur_file = 1;
+  /* abbrev 1: compile_unit (children), 2: subprogram */
+  static const uint8_t abbrev[] = {
+    1, 0x11, 1, 0x25, 0x08, 0x13, 0x05, 0x03, 0x08, 0x10, 0x17, 0x11, 0x01, 0x12, 0x07, 0, 0,
+    2, 0x2e, 0, 0x03, 0x08, 0x11, 0x01, 0x12, 0x07, 0, 0,
+    0};
+  if (!e->nlines) return;
+  tsym = rch_obj_add_symbol(e->o, ".text", e->text_sec, 0, 0, BIND_LOCAL, SYM_SECTION, 0);
+  sa = rch_obj_add_section(e->o, ".debug_abbrev", SEC_DEBUG_ABBREV, 0, 1);
+  si = rch_obj_add_section(e->o, ".debug_info", SEC_DEBUG_INFO, 0, 1);
+  sl = rch_obj_add_section(e->o, ".debug_line", SEC_DEBUG_LINE, 0, 1);
+  lsym = rch_obj_add_symbol(e->o, ".debug_line", sl, 0, 0, BIND_LOCAL, SYM_SECTION, 0);
+  rch_buf_put(&e->o->secs[sa].data, abbrev, sizeof abbrev);
+
+  b = &e->o->secs[si].data;
+  ulen = b->len;
+  rch_buf_u32(b, 0);
+  rch_buf_u16(b, 5);
+  rch_buf_u8(b, 1);  /* DW_UT_compile */
+  rch_buf_u8(b, 8);  /* address size */
+  rch_buf_u32(b, 0); /* abbrev offset */
+  put_uleb(b, 1);
+  rch_buf_str(b, "raicho"); rch_buf_u8(b, 0);
+  rch_buf_u16(b, 0x8001);
+  rch_buf_str(b, m->nfiles ? m->files[0] : "module"); rch_buf_u8(b, 0);
+  rch_buf_u32(b, 0);
+  rch_obj_add_reloc(e->o, si, b->len - 4, RELOC_ABS32, lsym, 0);
+  rch_buf_u64(b, 0);
+  rch_obj_add_reloc(e->o, si, b->len - 8, RELOC_ABS64, tsym, 0);
+  rch_buf_u64(b, e->code->len);
+  for (i = 0; i < m->nfuncs; i++) {
+    const obj_sym *fs = &e->o->syms[e->fsym[i]];
+    if (fs->sec != e->text_sec || !fs->size) continue;
+    put_uleb(b, 2);
+    rch_buf_str(b, m->funcs[i]->name); rch_buf_u8(b, 0);
+    rch_buf_u64(b, 0);
+    rch_obj_add_reloc(e->o, si, b->len - 8, RELOC_ABS64, e->fsym[i], 0);
+    rch_buf_u64(b, fs->size);
+  }
+  rch_buf_u8(b, 0); /* end of children */
+  rch_buf_patch32(b, ulen, (uint32_t)(b->len - ulen - 4));
+
+  b = &e->o->secs[sl].data;
+  rch_buf_u32(b, 0);
+  rch_buf_u16(b, 5);
+  rch_buf_u8(b, 8); rch_buf_u8(b, 0);
+  hdr_len_at = b->len;
+  rch_buf_u32(b, 0);
+  rch_buf_u8(b, 1); rch_buf_u8(b, 1); rch_buf_u8(b, 1);
+  rch_buf_u8(b, (uint32_t)-5); rch_buf_u8(b, 14); rch_buf_u8(b, 13);
+  { static const uint8_t lens[12] = {0, 1, 1, 1, 1, 0, 0, 0, 1, 0, 0, 1}; rch_buf_put(b, lens, 12); }
+  /* directory table: one entry "." (path, DW_FORM_string) */
+  rch_buf_u8(b, 1); put_uleb(b, 1); put_uleb(b, 0x08);
+  put_uleb(b, 1); rch_buf_str(b, "."); rch_buf_u8(b, 0);
+  /* file table: path (string) and directory index (udata) */
+  rch_buf_u8(b, 2); put_uleb(b, 1); put_uleb(b, 0x08); put_uleb(b, 2); put_uleb(b, 0x0f);
+  put_uleb(b, m->nfiles);
+  for (i = 0; i < m->nfiles; i++) { rch_buf_str(b, m->files[i]); rch_buf_u8(b, 0); put_uleb(b, 0); }
+  prog_start = b->len;
+  rch_buf_patch32(b, hdr_len_at, (uint32_t)(prog_start - hdr_len_at - 4));
+  first = e->lines[0].off;
+  rch_buf_u8(b, 0); put_uleb(b, 9); rch_buf_u8(b, 2);
+  rch_buf_u64(b, 0);
+  rch_obj_add_reloc(e->o, sl, b->len - 8, RELOC_ABS64, tsym, (int64_t)first);
+  prev_off = first;
+  for (i = 0; i < e->nlines; i++) {
+    const rch_loc *lc = &m->locs[e->lines[i].loc];
+    uint32_t file = lc->file; /* DWARF 5 file numbers start at 0 */
+    if (file != cur_file) { rch_buf_u8(b, 4); put_uleb(b, file); cur_file = file; }
+    if (lc->col != cur_col) { rch_buf_u8(b, 5); put_uleb(b, lc->col); cur_col = lc->col; }
+    if (lc->line != cur_line) { rch_buf_u8(b, 3); rch_buf_sleb(b, (int64_t)lc->line - (int64_t)cur_line); cur_line = lc->line; }
+    if (e->lines[i].off != prev_off) { rch_buf_u8(b, 2); put_uleb(b, e->lines[i].off - prev_off); prev_off = e->lines[i].off; }
+    rch_buf_u8(b, 1);
+  }
+  rch_buf_u8(b, 2); put_uleb(b, e->code->len - prev_off);
+  rch_buf_u8(b, 0); put_uleb(b, 1); rch_buf_u8(b, 1);
+  rch_buf_patch32(b, 0, (uint32_t)(b->len - 4));
 }
 
 /* ------------------------------------------------------------- module */
@@ -1003,6 +1122,7 @@ rch_status rch_x86_64_emit(rch_module *m, int os, unsigned options, rch_obj **ou
     if (e->fail) { rch_v1_obj_free(o); return RCH_ERR_SELECT; }
   }
   emit_ehframe(e);
+  emit_debug(e);
   rch_obj_add_section(o, ".note.GNU-stack", SEC_NOTE_STACK, 0, 1);
   *out = o;
   return RCH_OK;

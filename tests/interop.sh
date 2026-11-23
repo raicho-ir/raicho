@@ -17,6 +17,14 @@ command -v clang >/dev/null && command -v ld.lld >/dev/null && { try clang -fuse
 # unwinding through generated frames
 n=$((n+1))
 $B cc tests/interop/unwind.rcht -P O0 -o $T/uw.o && cc -o $T/uw tests/interop/unwind.c $T/uw.o && $T/uw | grep -q "unwind ok" || { echo "FAIL: unwind"; fail=$((fail+1)); }
+# DWARF 5 line table: addr2line must resolve generated code back to the IR locations
+if command -v addr2line >/dev/null && command -v nm >/dev/null; then
+  n=$((n+1))
+  printf 'int g(int);\nint main(void){ return g(6) == 43 ? 0 : 1; }\n' > $T/dm.c
+  $B cc tests/ir/debug.rcht -P O0 -o $T/d.o && cc -no-pie -o $T/dm $T/dm.c $T/d.o && $T/dm || { echo "FAIL: debug build"; fail=$((fail+1)); }
+  a=$(nm $T/dm | awk '$3=="g"{print $1}')
+  addr2line -e $T/dm 0x$a | grep -q "lib.c:10" || { echo "FAIL: addr2line did not resolve lib.c:10"; fail=$((fail+1)); }
+fi
 rm -rf $T
 echo "interop: $n link configurations, $fail failures"
 [ $fail -eq 0 ]

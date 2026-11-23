@@ -1,0 +1,14 @@
+; expect: f 6 => 43
+; source locations survive text and binary round trips and do not change behaviour
+func @f(i32) -> i32 cc=c {
+entry(%n: i32):
+  %a = mul.i32 %n, 7 loc("demo.c", 3, 11)
+  %b = add.i32 %a, 1 loc("demo.c", 4, 5)
+  %c = add.i32 %b, 0
+  ret %c loc("demo.c", 5, 3)
+}
+func @g(i32) -> i32 cc=c {
+entry(%n: i32):
+  %r = call @f(%n) loc("lib.c", 10, 2)
+  ret %r loc("lib.c", 11, 1)
+}

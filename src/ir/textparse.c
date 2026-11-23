@@ -682,7 +682,27 @@ static bool parse_instruction(parser *p) {
     ERR(p, "P0001", resname, "this instruction produces no value");
     return false;
   }
-  rch_block_append(p->cur, &i);
+  {
+    rch_ins *ap = rch_block_append(p->cur, &i);
+    /* optional source location: loc("file", line, col) */
+    if (is_id(cur(p), "loc") && is_punct(peek(p, 1), '(')) {
+      tok *ft, *lt, *ct;
+      adv(p); adv(p);
+      ft = cur(p);
+      if (ft->kind != T_STR) { ERR(p, "P0001", ft, "expected a file name string"); return false; }
+      adv(p);
+      if (!expect(p, ',')) return false;
+      lt = cur(p);
+      if (lt->kind != T_NUM) { ERR(p, "P0001", lt, "expected a line number"); return false; }
+      adv(p);
+      if (!expect(p, ',')) return false;
+      ct = cur(p);
+      if (ct->kind != T_NUM) { ERR(p, "P0001", ct, "expected a column number"); return false; }
+      adv(p);
+      if (!expect(p, ')')) return false;
+      ap->loc = rch_loc_intern(p->m, rch_file_intern(p->m, ft->str), (uint32_t)lt->num, (uint32_t)ct->num);
+    }
+  }
   return true;
 }
 

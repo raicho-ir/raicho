@@ -166,6 +166,12 @@ static void pins(pr *p, const rch_ins *i) {
       break;
     default: break;
   }
+  if (i->loc && i->loc < p->m->nlocs) {
+    const rch_loc *lc = &p->m->locs[i->loc];
+    rch_buf_str(o, " loc(");
+    pstr(o, lc->file < p->m->nfiles ? p->m->files[lc->file] : "");
+    rch_buf_printf(o, ", %u, %u)", (unsigned)lc->line, (unsigned)lc->col);
+  }
   rch_buf_u8(o, '\n');
 }
 
