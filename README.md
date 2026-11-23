@@ -37,12 +37,13 @@ Input format (text or binary) is detected from the file contents.
 | x86-64 backend, System V ABI, PIC (GOT/PLT relocations) | done; partial register assignment (see below) |
 | ELF64 writer, `.eh_frame`, DWARF 5 | done; unwinding through generated frames is tested |
 | JIT | done (x86-64 Linux); no unwind registration |
-| COFF writer, Windows/macOS hosts, AArch64 backend | not implemented |
+| COFF/AMD64 object writer, `x86_64-windows` target (Win64 ABI, `.pdata`/`.xdata` unwind data, DWARF line table with SECREL32) | done; objects are checked with llvm-objdump/llvm-readobj and linked with lld-link, but never executed on Windows |
+| Windows/macOS hosts, AArch64 backend | not implemented |
 | RSL / BURS instruction selection generator, linear-scan register allocation | not implemented (only the simple assignment below) |
 | Module linker (`raicho link`) | done |
 | DWARF 5 line table, compile unit and function DIEs (ELF) | done; variables and types are not described |
 | CodeView debug output | not implemented |
-| Thread-local globals, stack slot alignment above 16, Win64 calling convention | rejected with a diagnostic |
+| Thread-local globals, stack slot alignment above 16 | rejected with a diagnostic |
 
 ### Backend design
 
