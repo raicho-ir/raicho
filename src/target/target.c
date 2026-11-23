@@ -5,11 +5,14 @@
 struct rch_target { const char *name; int arch, os; };
 
 static rch_target t_x86_64_linux = {"x86_64-linux", ARCH_X86_64, OS_LINUX};
+static rch_target t_x86_64_windows = {"x86_64-windows", ARCH_X86_64, OS_WINDOWS};
 
 rch_target *rch_v1_target_get(const char *name) {
   if (!name) return NULL;
   if (!strcmp(name, "x86_64-linux") || !strcmp(name, "x86_64-unknown-linux-gnu") || !strcmp(name, "x86_64"))
     return &t_x86_64_linux;
+  if (!strcmp(name, "x86_64-windows") || !strcmp(name, "x86_64-pc-windows-msvc") || !strcmp(name, "x86_64-w64-mingw32"))
+    return &t_x86_64_windows;
   return NULL;
 }
 
