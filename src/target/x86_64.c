@@ -7,6 +7,7 @@
  * selector" baseline: correct for the whole IR, but it performs no register
  * allocation.
  */
+#include <stdio.h>
 #include "target.h"
 
 enum { RAX = 0, RCX = 1, RDX = 2, RBX = 3, RSP = 4, RBP = 5, RSI = 6, RDI = 7, R8 = 8, R9 = 9, R10 = 10, R11 = 11, R12 = 12, R13 = 13, R14 = 14, R15 = 15 };
@@ -17,6 +18,15 @@ typedef struct fix {
   size_t pos;
   uint32_t target;
 } fix;
+
+typedef struct finfo { /* prologue facts for Windows unwind info */
+  uint32_t nops;
+  uint32_t off[12];
+  uint8_t reg[12];
+  uint32_t alloc;
+  uint32_t prolog;
+  uint32_t start, size;
+} finfo;
 
 typedef struct lrow { size_t off; uint32_t loc; } lrow;
 
@@ -36,6 +46,8 @@ typedef struct em {
   size_t *div_fix, ndiv, capdiv;
   size_t *al_fix, nal, capal;
   int32_t scratch_off;
+  int32_t vbase;
+  finfo *fi;
   int32_t slot_base;
   int32_t *slot_off;
   lrow *lines;
@@ -116,7 +128,7 @@ static void mov_ri(em *e, int r, uint64_t v) {
   }
 }
 
-static int32_t voff(em *e, uint32_t v) { return -(int32_t)(8 * (v + 1)); }
+static int32_t voff(em *e, uint32_t v) { return -(e->vbase + (int32_t)(8 * (v + 1))); }
 
 static unsigned tbytes(unsigned t) { return rch_type_bytes(t); }
 
@@ -227,7 +239,7 @@ static int32_t objsym(em *e, uint32_t s) {
 }
 
 static void sym_addr(em *e, int reg, uint32_t s) {
-  bool loc = is_local_sym(e->m, s);
+  bool loc = is_local_sym(e->m, s) || e->os == OS_WINDOWS; /* PE has no GOT: always lea + REL32 */
   op_m(e, 0, 1, loc ? 0x8d : 0x8b, 1, reg, RBP, 0); /* placeholder, rewritten below */
   /* replace the rbp-relative modrm with rip-relative: mod=00 rm=101 */
   e->code->len -= 2; /* drop modrm + disp8 (mod=1 for disp 0 with base rbp) */
@@ -813,7 +825,9 @@ static void emit_func(em *e, rch_func *f) {
         if (f->blocks[bi]->ins[q].op == RCH_OP_MEMCPY || f->blocks[bi]->ins[q].op == RCH_OP_MEMSET) { uses = true; break; }
     if (uses) { e->saved_reg[e->nsaved++] = RSI; e->saved_reg[e->nsaved++] = RDI; }
   }
-  cur = 8 * (int64_t)f->nvals;
+  e->vbase = 8 * e->nsaved;
+  for (k = 0; (int)k < e->nsaved; k++) e->saved_off[k] = -8 * ((int32_t)k + 1);
+  cur = e->vbase + 8 * (int64_t)f->nvals;
   for (q = 0; q < f->nslots; q++) {
     uint32_t al = f->slots[q].align ? f->slots[q].align : 1;
     if (al > 16) {
@@ -827,7 +841,6 @@ static void emit_func(em *e, rch_func *f) {
   }
   cur += 8 * (int64_t)maxn;
   e->scratch_off = (int32_t)-(cur - 8 * (int64_t)maxn + 8);
-  for (k = 0; (int)k < e->nsaved; k++) { cur += 8; e->saved_off[k] = (int32_t)-cur; }
   frame = (int32_t)((cur + 15) & ~15);
   if (cur > 0x3fffffff) { e->fail = true; return; }
 
@@ -847,13 +860,32 @@ static void emit_func(em *e, rch_func *f) {
         }
       }
   }
-  u8(e, 0x55);
-  u8(e, 0x48); u8(e, 0x89); u8(e, 0xe5);
-  for (k = 4096; (int32_t)k < frame; k += 4096) {
-    op_m(e, 0, 1, 0x83, 1, 1, RSP, -(int32_t)k); u8(e, 0); /* or qword [rsp-k], 0 : touch guard pages */
+  {
+    finfo *fi = &e->fi[f->index];
+    int32_t nsub = frame - 8 * e->nsaved;
+    memset(fi, 0, sizeof *fi);
+    fi->start = (uint32_t)start;
+    u8(e, 0x55);
+    fi->off[fi->nops] = (uint32_t)(e->code->len - start); fi->reg[fi->nops++] = RBP | 0x80; /* push rbp */
+    u8(e, 0x48); u8(e, 0x89); u8(e, 0xe5);
+    fi->off[fi->nops] = (uint32_t)(e->code->len - start); fi->reg[fi->nops++] = 0xff;        /* set frame pointer */
+    for (k = 0; (int)k < e->nsaved; k++) {
+      int r = e->saved_reg[k];
+      if (r >= 8) u8(e, 0x41);
+      u8(e, 0x50u + (unsigned)(r & 7));
+      fi->off[fi->nops] = (uint32_t)(e->code->len - start); fi->reg[fi->nops++] = (uint8_t)r | 0x80;
+    }
+    if (nsub) {
+      rex(e, 1, 0, RSP); u8(e, 0x81); u8(e, 0xec); u32(e, (uint32_t)nsub);
+      fi->alloc = (uint32_t)nsub;
+      fi->off[fi->nops] = (uint32_t)(e->code->len - start); fi->reg[fi->nops++] = 0xfe;      /* allocate */
+    }
+    fi->prolog = (uint32_t)(e->code->len - start);
+    /* touch the new pages from the top down so that guard pages are hit in order */
+    for (k = 4096; (int32_t)k < nsub; k += 4096) {
+      op_m(e, 0, 1, 0x83, 1, 1, RSP, nsub - (int32_t)k); u8(e, 0);
+    }
   }
-  if (frame) { rex(e, 1, 0, RSP); u8(e, 0x81); u8(e, 0xec); u32(e, (uint32_t)frame); }
-  for (k = 0; (int)k < e->nsaved; k++) op_m(e, 0, 1, 0x89, 1, e->saved_reg[k], RBP, e->saved_off[k]);
   e->pro_end[f->index] = e->code->len;
   e->fn_nsaved[f->index] = (uint8_t)e->nsaved;
   for (k = 0; (int)k < e->nsaved; k++) { e->fn_saved[f->index][k] = (int8_t)e->saved_reg[k]; e->fn_saved_off[f->index][k] = e->saved_off[k]; }
@@ -955,6 +987,61 @@ static void emit_ehframe(em *e) {
 }
 
 
+/* Windows x64 unwind data: one RUNTIME_FUNCTION per function in .pdata and an
+ * UNWIND_INFO (frame register rbp, codes in reverse prologue order) in .xdata. */
+static void emit_pdata(em *e) {
+  int32_t sp, sx;
+  rch_buf *pd, *xd;
+  size_t i;
+  if (e->os != OS_WINDOWS) return;
+  sp = rch_obj_add_section(e->o, ".pdata", SEC_PDATA, SECF_READ | SECF_ALLOC, 4);
+  sx = rch_obj_add_section(e->o, ".xdata", SEC_XDATA, SECF_READ | SECF_ALLOC, 4);
+  pd = &e->o->secs[sp].data;
+  xd = &e->o->secs[sx].data;
+  for (i = 0; i < e->m->nfuncs; i++) {
+    const obj_sym *s = &e->o->syms[e->fsym[i]];
+    const finfo *fi = &e->fi[i];
+    uint8_t codes[64][2];
+    unsigned nc = 0, z;
+    char nm[32];
+    int32_t xs;
+    size_t xoff;
+    if (s->sec != e->text_sec || !s->size) continue;
+    for (z = fi->nops; z-- > 0;) {
+      uint8_t r = fi->reg[z];
+      uint32_t o = fi->off[z] ;
+      /* fi->off[] already holds the end of each prologue instruction */
+      uint32_t endo = fi->off[z];
+      (void)o;
+      if (r == 0xff) { codes[nc][0] = (uint8_t)endo; codes[nc++][1] = 3; }
+      else if (r == 0xfe) {
+        uint32_t a = fi->alloc;
+        if (a <= 128) { codes[nc][0] = (uint8_t)endo; codes[nc++][1] = (uint8_t)(2 | (((a / 8) - 1) << 4)); }
+        else if (a / 8 <= 0xffff) {
+          codes[nc][0] = (uint8_t)endo; codes[nc++][1] = 1;
+          codes[nc][0] = (uint8_t)((a / 8) & 0xff); codes[nc++][1] = (uint8_t)((a / 8) >> 8);
+        } else {
+          codes[nc][0] = (uint8_t)endo; codes[nc++][1] = (uint8_t)(1 | (1 << 4));
+          codes[nc][0] = (uint8_t)(a & 0xff); codes[nc++][1] = (uint8_t)((a >> 8) & 0xff);
+          codes[nc][0] = (uint8_t)((a >> 16) & 0xff); codes[nc++][1] = (uint8_t)(a >> 24);
+        }
+      } else { codes[nc][0] = (uint8_t)endo; codes[nc++][1] = (uint8_t)(0 | ((r & 0x0f) << 4)); }
+    }
+    xoff = xd->len;
+    rch_buf_u8(xd, 1);                       /* version 1, no flags */
+    rch_buf_u8(xd, (uint8_t)fi->prolog);
+    rch_buf_u8(xd, (uint8_t)nc);
+    rch_buf_u8(xd, (uint8_t)(RBP | 0));      /* frame register rbp, offset 0 */
+    for (z = 0; z < nc; z++) { rch_buf_u8(xd, codes[z][0]); rch_buf_u8(xd, codes[z][1]); }
+    if (nc & 1) rch_buf_u16(xd, 0);
+    snprintf(nm, sizeof nm, "$unwind$%zu", i);
+    xs = rch_obj_add_symbol(e->o, nm, sx, xoff, 0, BIND_LOCAL, SYM_DATA, 0);
+    rch_buf_u32(pd, 0); rch_obj_add_reloc(e->o, sp, pd->len - 4, RELOC_ADDR32NB, e->fsym[i], 0);
+    rch_buf_u32(pd, (uint32_t)s->size); rch_obj_add_reloc(e->o, sp, pd->len - 4, RELOC_ADDR32NB, e->fsym[i], (int64_t)s->size);
+    rch_buf_u32(pd, 0); rch_obj_add_reloc(e->o, sp, pd->len - 4, RELOC_ADDR32NB, xs, 0);
+  }
+}
+
 /* DWARF 5: .debug_line, .debug_abbrev and .debug_info (one compile unit with a
  * subprogram per function), so that addr2line and debuggers can map machine
  * code back to the IR's source locations. */
@@ -991,7 +1078,7 @@ static void emit_debug(em *e) {
   rch_buf_u16(b, 0x8001);
   rch_buf_str(b, m->nfiles ? m->files[0] : "module"); rch_buf_u8(b, 0);
   rch_buf_u32(b, 0);
-  rch_obj_add_reloc(e->o, si, b->len - 4, RELOC_ABS32, lsym, 0);
+  rch_obj_add_reloc(e->o, si, b->len - 4, e->os == OS_WINDOWS ? RELOC_SECREL32 : RELOC_ABS32, lsym, 0);
   rch_buf_u64(b, 0);
   rch_obj_add_reloc(e->o, si, b->len - 8, RELOC_ABS64, tsym, 0);
   rch_buf_u64(b, e->code->len);
@@ -1058,10 +1145,6 @@ rch_status rch_x86_64_emit(rch_module *m, int os, unsigned options, rch_obj **ou
   size_t i, q;
   int32_t sec_data = -1, sec_ro = -1, sec_bss = -1;
   (void)options;
-  if (os != OS_LINUX) {
-    rch_diag_add(dl, "E0004", RCH_SEV_ERROR, -1, -1, -1, "only the Linux ELF object format is supported by this backend");
-    return RCH_ERR_TARGET;
-  }
   memset(e, 0, sizeof *e);
   o = rch_obj_new(m->host, ARCH_X86_64, os);
   if (!o) return RCH_ERR_NOMEM;
@@ -1069,6 +1152,7 @@ rch_status rch_x86_64_emit(rch_module *m, int os, unsigned options, rch_obj **ou
   e->text_sec = rch_obj_add_section(o, ".text", SEC_TEXT, SECF_READ | SECF_EXEC | SECF_ALLOC, 16);
   e->fsym = rch_arena_alloc(&m->arena, (m->nfuncs + 1) * sizeof(int32_t), 4);
   e->gsym = rch_arena_alloc(&m->arena, (m->nglobals + 1) * sizeof(int32_t), 4);
+  e->fi = rch_arena_alloc(&m->arena, (m->nfuncs + 1) * sizeof(finfo), 8);
   e->pro_end = rch_arena_alloc(&m->arena, (m->nfuncs + 1) * sizeof(size_t), 8);
   e->fn_nsaved = rch_arena_alloc(&m->arena, m->nfuncs + 1, 1);
   e->fn_saved = rch_arena_alloc(&m->arena, (m->nfuncs + 1) * 8, 1);
@@ -1140,7 +1224,7 @@ rch_status rch_x86_64_emit(rch_module *m, int os, unsigned options, rch_obj **ou
     emit_func(e, f);
     if (e->fail) { rch_v1_obj_free(o); return RCH_ERR_SELECT; }
   }
-  emit_ehframe(e);
+  if (os == OS_WINDOWS) emit_pdata(e); else emit_ehframe(e);
   emit_debug(e);
   rch_obj_add_section(o, ".note.GNU-stack", SEC_NOTE_STACK, 0, 1);
   *out = o;
