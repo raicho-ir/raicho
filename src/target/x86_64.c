@@ -43,12 +43,13 @@ typedef struct em {
   uint32_t last_loc;
   int8_t *vreg;           /* value -> callee-saved register, or -1 */
   int nsaved;
-  int saved_reg[5];
-  int32_t saved_off[5];
+  int os;
+  int saved_reg[8];
+  int32_t saved_off[8];
   size_t *pro_end;        /* per function: code offset after the prologue saves */
   uint8_t *fn_nsaved;     /* per function: number of saved registers */
-  int8_t (*fn_saved)[5];
-  int32_t (*fn_saved_off)[5];
+  int8_t (*fn_saved)[8];
+  int32_t (*fn_saved_off)[8];
 } em;
 
 /* ---------------------------------------------------------------- encoder */
@@ -265,26 +266,37 @@ static void canon_f(em *e, unsigned t) { /* canonicalise a NaN in xmm0 */
   here8(e, p);
 }
 
+static bool is_win64(const em *e, unsigned cc) {
+  return cc == RCH_CC_WIN64 || ((cc == RCH_CC_C || cc == RCH_CC_FAST) && e->os == OS_WINDOWS);
+}
+
 static void lower_call(em *e, const rch_ins *in) {
-  static const int gp[6] = {RDI, RSI, RDX, RCX, R8, R9};
+  static const int gps[6] = {RDI, RSI, RDX, RCX, R8, R9};
+  static const int gpw[4] = {RCX, RDX, R8, R9};
+  const int *gp;
   const rch_module *m = e->m;
   const rch_sigdef *sg;
   uint32_t k, ng = 0, nx = 0, ns = 0, pad;
   uint8_t kind[256];
+  bool win;
   if (in->op == RCH_OP_CALL) sg = &m->sigs[m->funcs[in->a]->sig]; else sg = &m->sigs[in->aux];
   if (in->nargs > 256) { e->fail = true; return; }
+  win = is_win64(e, sg->cc);
+  gp = win ? gpw : gps;
   for (k = 0; k < in->nargs; k++) {
     unsigned t = sg->params[k];
-    if (t == RCH_F32 || t == RCH_F64) kind[k] = nx < 8 ? (uint8_t)(1 + nx++) : 0xff;
+    bool fl = t == RCH_F32 || t == RCH_F64;
+    if (win) kind[k] = k < 4 ? (uint8_t)(fl ? 1 + k : 0x20 + k) : 0xff;
+    else if (fl) kind[k] = nx < 8 ? (uint8_t)(1 + nx++) : 0xff;
     else kind[k] = ng < 6 ? (uint8_t)(0x20 + ng++) : 0xff;
     if (kind[k] == 0xff) ns++;
   }
-  pad = (ns * 8 + 15) & ~15u;
+  pad = win ? (32 + ns * 8 + 15) & ~15u : (ns * 8 + 15) & ~15u;
   if (pad) { rex(e, 1, 0, RSP); u8(e, 0x81); u8(e, 0xec); u32(e, pad); }
   { uint32_t si = 0;
     for (k = 0; k < in->nargs; k++) if (kind[k] == 0xff) {
       ld(e, RAX, in->args[k], EXT_Z);
-      op_m(e, 0, 1, 0x89, 1, RAX, RSP, (int32_t)(8 * si++));
+      op_m(e, 0, 1, 0x89, 1, RAX, RSP, (int32_t)((win ? 32 : 0) + 8 * si++));
     }
   }
   if (in->op == RCH_OP_CALL_INDIRECT) ld(e, R11, in->a, EXT_Z);
@@ -292,7 +304,7 @@ static void lower_call(em *e, const rch_ins *in) {
     if (kind[k] >= 0x20 && kind[k] != 0xff) ld(e, gp[kind[k] - 0x20], in->args[k], EXT_Z);
     else if (kind[k] != 0xff) ldx(e, kind[k] - 1, in->args[k]);
   }
-  mov_ri(e, RAX, nx);
+  if (!win) mov_ri(e, RAX, nx);
   if (in->op == RCH_OP_CALL) {
     u8(e, 0xe8); u32(e, 0);
     rch_obj_add_reloc(e->o, e->text_sec, e->code->len - 4, RELOC_CALL, e->fsym[in->a], -4);
@@ -794,6 +806,13 @@ static void emit_func(em *e, rch_func *f) {
     }
   }
   pick_regs(e, f);
+  if (is_win64(e, sg->cc)) { /* rsi and rdi are callee-saved on Win64 but serve as rep movs/stos operands here */
+    bool uses = false;
+    for (bi = 0; bi < f->nblocks && !uses; bi++)
+      for (q = 0; q < f->blocks[bi]->nins; q++)
+        if (f->blocks[bi]->ins[q].op == RCH_OP_MEMCPY || f->blocks[bi]->ins[q].op == RCH_OP_MEMSET) { uses = true; break; }
+    if (uses) { e->saved_reg[e->nsaved++] = RSI; e->saved_reg[e->nsaved++] = RDI; }
+  }
   cur = 8 * (int64_t)f->nvals;
   for (q = 0; q < f->nslots; q++) {
     uint32_t al = f->slots[q].align ? f->slots[q].align : 1;
@@ -840,17 +859,22 @@ static void emit_func(em *e, rch_func *f) {
   for (k = 0; (int)k < e->nsaved; k++) { e->fn_saved[f->index][k] = (int8_t)e->saved_reg[k]; e->fn_saved_off[f->index][k] = e->saved_off[k]; }
   if (f->nblocks) {
     const rch_block *eb = f->blocks[0];
+    bool win = is_win64(e, sg->cc);
+    static const int gpw[4] = {RCX, RDX, R8, R9};
     for (k = 0; k < eb->nargs; k++) {
       unsigned t = f->vtype[eb->argv[k]];
       int32_t off = voff(e, eb->argv[k]);
-      if (t == RCH_F32 || t == RCH_F64) {
-        if (nx < 8) op_m(e, t == RCH_F32 ? 0xf3 : 0xf2, 0, 0x0f11, 2, (int)nx++, RBP, off);
-        else { op_m(e, 0, 1, 0x8b, 1, RAX, RBP, 16 + 8 * (int32_t)ns++); op_m(e, 0, 1, 0x89, 1, RAX, RBP, off); }
-      } else if (ng < 6) {
-        if (e->vreg[eb->argv[k]] >= 0) alu(e, 0x89, e->vreg[eb->argv[k]], gp[ng++]);
-        else st_mem(e, RBP, off, gp[ng++], tbytes(t));
+      bool fl = t == RCH_F32 || t == RCH_F64;
+      int reg = -1, xr = -1;
+      if (win) { if (k < 4) { if (fl) xr = (int)k; else reg = gpw[k]; } }
+      else if (fl) { if (nx < 8) xr = (int)nx++; }
+      else if (ng < 6) reg = gp[ng++];
+      if (xr >= 0) op_m(e, t == RCH_F32 ? 0xf3 : 0xf2, 0, 0x0f11, 2, xr, RBP, off);
+      else if (reg >= 0) {
+        if (e->vreg[eb->argv[k]] >= 0) alu(e, 0x89, e->vreg[eb->argv[k]], reg);
+        else st_mem(e, RBP, off, reg, tbytes(t));
       } else {
-        op_m(e, 0, 1, 0x8b, 1, RAX, RBP, 16 + 8 * (int32_t)ns++);
+        op_m(e, 0, 1, 0x8b, 1, RAX, RBP, 16 + 8 * (win ? (int32_t)k : (int32_t)ns++));
         stq(e, eb->argv[k], RAX);
       }
     }
@@ -904,7 +928,7 @@ static void emit_ehframe(em *e) {
   for (i = 0; i < e->m->nfuncs; i++) {
     const obj_sym *s = &e->o->syms[e->fsym[i]];
     static const uint8_t cfi[] = {0x41, 0x0e, 0x10, 0x86, 0x02, 0x43, 0x0d, 0x06};
-    static const uint8_t dw[5] = {3, 12, 13, 14, 15}; /* rbx r12-r15 */
+
     uint32_t z;
     if (s->sec != e->text_sec || !s->size) continue;
     at = b->len;
@@ -919,8 +943,8 @@ static void emit_ehframe(em *e) {
       rch_buf_u8(b, 0x04); /* DW_CFA_advance_loc4: to the end of the prologue (after `mov rbp, rsp`) */
       rch_buf_u32(b, (uint32_t)(e->pro_end[i] - s->value - 4));
       for (z = 0; z < e->fn_nsaved[i]; z++) {
-        int r = e->fn_saved[i][z], di = r == RBX ? 0 : r - R12 + 1;
-        rch_buf_u8(b, 0x80u | dw[di]);
+        int r = e->fn_saved[i][z], dwr = r == RBX ? 3 : r == RSI ? 4 : r == RDI ? 5 : r;
+        rch_buf_u8(b, 0x80u | (unsigned)dwr);
         rch_buf_u8(b, (uint32_t)((-e->fn_saved_off[i][z] + 16) / 8));
       }
     }
@@ -1041,14 +1065,14 @@ rch_status rch_x86_64_emit(rch_module *m, int os, unsigned options, rch_obj **ou
   memset(e, 0, sizeof *e);
   o = rch_obj_new(m->host, ARCH_X86_64, os);
   if (!o) return RCH_ERR_NOMEM;
-  e->m = m; e->o = o; e->dl = dl;
+  e->m = m; e->o = o; e->dl = dl; e->os = os;
   e->text_sec = rch_obj_add_section(o, ".text", SEC_TEXT, SECF_READ | SECF_EXEC | SECF_ALLOC, 16);
   e->fsym = rch_arena_alloc(&m->arena, (m->nfuncs + 1) * sizeof(int32_t), 4);
   e->gsym = rch_arena_alloc(&m->arena, (m->nglobals + 1) * sizeof(int32_t), 4);
   e->pro_end = rch_arena_alloc(&m->arena, (m->nfuncs + 1) * sizeof(size_t), 8);
   e->fn_nsaved = rch_arena_alloc(&m->arena, m->nfuncs + 1, 1);
-  e->fn_saved = rch_arena_alloc(&m->arena, (m->nfuncs + 1) * 5, 1);
-  e->fn_saved_off = rch_arena_alloc(&m->arena, (m->nfuncs + 1) * 5 * 4, 4);
+  e->fn_saved = rch_arena_alloc(&m->arena, (m->nfuncs + 1) * 8, 1);
+  e->fn_saved_off = rch_arena_alloc(&m->arena, (m->nfuncs + 1) * 8 * 4, 4);
 
   /* data */
   for (i = 0; i < m->nglobals; i++) {
@@ -1113,11 +1137,6 @@ rch_status rch_x86_64_emit(rch_module *m, int os, unsigned options, rch_obj **ou
   for (i = 0; i < m->nfuncs; i++) {
     rch_func *f = m->funcs[i];
     if (!f->nblocks || f->link == RCH_LINK_EXTERN_DECL) continue;
-    if (m->sigs[f->sig].cc == RCH_CC_WIN64) {
-      rch_diag_add(dl, "E0005", RCH_SEV_ERROR, (int32_t)i, -1, -1, "win64 calling convention is not supported on this target");
-      rch_v1_obj_free(o);
-      return RCH_ERR_TARGET;
-    }
     emit_func(e, f);
     if (e->fail) { rch_v1_obj_free(o); return RCH_ERR_SELECT; }
   }

@@ -17,6 +17,11 @@ command -v clang >/dev/null && command -v ld.lld >/dev/null && { try clang -fuse
 # unwinding through generated frames
 n=$((n+1))
 $B cc tests/interop/unwind.rcht -P O0 -o $T/uw.o && cc -o $T/uw tests/interop/unwind.c $T/uw.o && $T/uw | grep -q "unwind ok" || { echo "FAIL: unwind"; fail=$((fail+1)); }
+# Win64 calling convention, checked on Linux through GCC's ms_abi
+for p in O0 FULL; do
+  n=$((n+1))
+  $B cc tests/interop/win64.rcht -P $p -o $T/w.o && cc -no-pie -o $T/w tests/interop/win64.c $T/w.o && $T/w | grep -q "win64 ok" || { echo "FAIL: win64 $p"; fail=$((fail+1)); }
+done
 # DWARF 5 line table: addr2line must resolve generated code back to the IR locations
 if command -v addr2line >/dev/null && command -v nm >/dev/null; then
   n=$((n+1))

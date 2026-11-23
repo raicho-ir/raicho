@@ -1,0 +1,47 @@
+; Win64 calling convention (cc=win64), exercised on Linux through GCC's ms_abi
+func @cbk(i64, f64, i32, f32, i64, f64) -> f64 cc=win64 link=extern_decl
+
+func @wsum(i64, f64, i32, f32, i64, f64, i64, i32) -> f64 cc=win64 {
+entry(%a: i64, %b: f64, %c: i32, %d: f32, %e: i64, %f: f64, %g: i64, %h: i32):
+  %a1 = sitofp.f64 %a
+  %c1 = sitofp.f64 %c
+  %d1 = fpext.f64 %d
+  %e1 = sitofp.f64 %e
+  %g1 = sitofp.f64 %g
+  %h1 = sitofp.f64 %h
+  %s1 = fadd.f64 %a1, %b
+  %s2 = fadd.f64 %s1, %c1
+  %s3 = fadd.f64 %s2, %d1
+  %s4 = fadd.f64 %s3, %e1
+  %s5 = fadd.f64 %s4, %f
+  %s6 = fadd.f64 %s5, %g1
+  %s7 = fadd.f64 %s6, %h1
+  ret %s7
+}
+
+func @callback(i64) -> f64 cc=win64 {
+entry(%x: i64):
+  %xf = sitofp.f64 %x
+  %r = call @cbk(%x, %xf, 3, 2.5, 5, 0.25)
+  ret %r
+}
+
+func @copy(ptr, ptr, i64) -> i64 cc=win64 {
+entry(%d: ptr, %s: ptr, %n: i64):
+  memcpy %d, %s, %n
+  memset %s, 0, %n
+  ret %n
+}
+
+func @mixcc(i64) -> i64 cc=win64 {
+entry(%x: i64):
+  %p = globaladdr @sysv_inc
+  %r = call_indirect %p, sig(i64) -> i64 cc=sysv(%x)
+  %s = add.i64 %r, 100
+  ret %s
+}
+func @sysv_inc(i64) -> i64 cc=sysv {
+entry(%x: i64):
+  %r = add.i64 %x, 1
+  ret %r
+}
