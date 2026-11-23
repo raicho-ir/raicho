@@ -57,6 +57,7 @@ check: build/raicho
 	sh tests/native.sh
 	sh tests/interop.sh
 	sh tests/jit.sh
+	sh tests/coff.sh
 
 clean:
 	rm -rf build
