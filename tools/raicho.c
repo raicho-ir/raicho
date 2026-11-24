@@ -11,6 +11,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <sys/stat.h>
 #include "raicho.h"
 
 int rch_link_main(int argc, char **argv);
@@ -248,6 +249,7 @@ int main(int argc, char **argv) {
           st = rch_obj_write_exe(o, format, entry, write_cb, f, err, sizeof err);
           if (st != RCH_OK) { fprintf(stderr, "raicho: link failed: %s\n", err[0] ? err : "error"); rc = 1; }
           if (f != stdout) fclose(f);
+          if (st == RCH_OK && format == RCH_EXE_ELF && out && strcmp(out, "-")) chmod(out, 0755);
         }
       }
     }
