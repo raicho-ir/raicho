@@ -344,6 +344,17 @@ rch_status rch_v1_compile(rch_module *m, const rch_target *t, const rch_pipeline
 rch_status rch_v1_compile_ex(rch_module *m, const rch_target *t, const rch_pipeline *p, int ra_mode,
                              unsigned options, rch_obj **out, rch_diag_list **diags);
 rch_status rch_v1_obj_write(const rch_obj *o, rch_write_cb cb, void *ctx);
+
+/* Link one object into an executable image. format: RCH_EXE_ELF (static ET_EXEC),
+ * RCH_EXE_PE (PE32+, console, imports from kernel32.dll or "lib.dll!name") or
+ * RCH_EXE_MZ (a DOS MZ stub; it ignores the object, which may be NULL).
+ * entry: symbol name or NULL (_start if defined, else main with a start stub).
+ * On RCH_ERR_LINK a message is left in err. */
+#define RCH_EXE_ELF 0
+#define RCH_EXE_PE 1
+#define RCH_EXE_MZ 2
+rch_status rch_v1_obj_write_exe(const rch_obj *o, int format, const char *entry, rch_write_cb cb, void *ctx,
+                                char *err, size_t errn);
 void rch_v1_obj_free(rch_obj *o);
 
 /* Optimization only (module is rewritten in place). */
@@ -453,6 +464,7 @@ void rch_v1_jit_free(rch_jit *j);
 #define rch_module_write rch_v1_module_write
 #define rch_obj_free rch_v1_obj_free
 #define rch_obj_write rch_v1_obj_write
+#define rch_obj_write_exe rch_v1_obj_write_exe
 #define rch_optimize rch_v1_optimize
 #define rch_ovf rch_v1_ovf
 #define rch_pipeline_free rch_v1_pipeline_free

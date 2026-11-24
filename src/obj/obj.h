@@ -84,5 +84,7 @@ void rch_obj_add_reloc(rch_obj *o, int32_t sec, uint64_t off, obj_reloc_kind kin
 
 bool rch_elf_write(const rch_obj *o, rch_buf *out);
 bool rch_coff_write(const rch_obj *o, rch_buf *out);
+int rch_exe_link_elf_pe(const rch_obj *o, int fmt, const char *entry, rch_buf *out, char *err, size_t errn);
+bool rch_exe_write_mz(rch_buf *out);
 
 #endif
