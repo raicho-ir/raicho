@@ -1,0 +1,49 @@
+; print.rcht - tiny output library shared by the samples.
+;   print_u64(v)  decimal number, no newline      print_nl()  newline      print_sp()  space
+;   print_str(p, n) raw bytes
+; Output goes through rt_write, which the executable writer provides on every target.
+func @rt_write(i64, ptr, i64) -> i64 cc=c link=extern_decl
+global @nl: [1 x i8] const align=1 = bytes("0a")
+global @sp: [1 x i8] const align=1 = bytes("20")
+
+func @print_str(ptr, i64) -> i64 cc=c {
+entry(%p: ptr, %n: i64):
+  %r = call @rt_write(1, %p, %n)
+  ret %r
+}
+
+func @print_nl() -> i64 cc=c {
+entry():
+  %p = globaladdr @nl
+  %r = call @rt_write(1, %p, 1)
+  ret %r
+}
+
+func @print_sp() -> i64 cc=c {
+entry():
+  %p = globaladdr @sp
+  %r = call @rt_write(1, %p, 1)
+  ret %r
+}
+
+func @print_u64(i64) -> i64 cc=c {
+  slot 0: size=32 align=8
+entry(%v: i64):
+  %b = slotaddr 0
+  br dig(%v, 32, %b)
+dig(%x: i64, %pos: i64, %base: ptr):
+  %pos2 = sub.i64 %pos, 1
+  %d = urem.i64 %x, 10
+  %c = add.i64 %d, 48
+  %c8 = trunc.i8 %c
+  %p = ptradd %base, %pos2
+  store.i8 %p, %c8
+  %x2 = udiv.i64 %x, 10
+  %z = ne.i64 %x2, 0
+  brif %z, dig(%x2, %pos2, %base), out(%pos2, %base)
+out(%q: i64, %bb: ptr):
+  %pp = ptradd %bb, %q
+  %len = sub.i64 32, %q
+  %r = call @rt_write(1, %pp, %len)
+  ret %r
+}
