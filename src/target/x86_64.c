@@ -746,26 +746,45 @@ static bool lower_ins(em *e, const rch_ins *in, uint32_t bi, uint32_t nblocks) {
 
 /* --------------------------------------------------------- functions */
 
-typedef struct wctx { uint64_t *w; uint64_t wt; } wctx;
-static void w_use(void *c, uint32_t *v) { wctx *x = c; x->w[*v] += x->wt; }
+typedef struct wctx { uint64_t *w; uint64_t wt; uint32_t *lo, *hi; uint32_t pos; } wctx;
+static void w_use(void *c, uint32_t *v) {
+  wctx *x = c;
+  x->w[*v] += x->wt;
+  if (x->pos < x->lo[*v]) x->lo[*v] = x->pos;
+  if (x->pos > x->hi[*v]) x->hi[*v] = x->pos;
+}
 
-/* Give the most used integer values a callee-saved register for the whole
- * function (no live-range splitting, so no liveness analysis is needed). */
+/* Give the most used integer values a callee-saved register. Values share a
+ * register when their live intervals (in block order, stretched over loops
+ * and back to the branches that feed block arguments) do not overlap. */
 static void pick_regs(em *e, rch_func *f) {
   static const int regs[5] = {RBX, R12, R13, R14, R15};
   size_t bi, q, nv = f->nvals;
   uint64_t *w = rch_arena_alloc(&e->m->arena, (nv + 1) * 8, 8);
+  uint32_t *lo = rch_arena_alloc(&e->m->arena, (nv + 1) * 4, 4);
+  uint32_t *hi = rch_arena_alloc(&e->m->arena, (nv + 1) * 4, 4);
+  uint32_t *bs = rch_arena_alloc(&e->m->arena, (f->nblocks + 1) * 4, 4);
+  uint32_t *be = rch_arena_alloc(&e->m->arena, (f->nblocks + 1) * 4, 4);
   uint8_t *depth = rch_arena_alloc(&e->m->arena, f->nblocks + 1, 1);
+  uint8_t *done = rch_arena_alloc(&e->m->arena, nv + 1, 1);
+  uint32_t pos = 0;
+  uint32_t *ilo[5], *ihi[5];
+  size_t nass[5] = {0};
   wctx c;
   int k;
   e->vreg = rch_arena_alloc(&e->m->arena, (nv + 1), 1);
   memset(e->vreg, 0xff, nv + 1);
   e->nsaved = 0;
   memset(w, 0, (nv + 1) * 8);
+  memset(done, 0, nv + 1);
   memset(depth, 0, f->nblocks + 1);
-  c.w = w;
+  for (q = 0; q < nv; q++) { lo[q] = 0xffffffffu; hi[q] = 0; }
+  c.w = w; c.lo = lo; c.hi = hi;
   for (bi = 0; bi < f->nblocks; bi++) {
     const rch_block *b = f->blocks[bi];
+    bs[bi] = pos++;
+    pos += (uint32_t)b->nins;
+    be[bi] = pos++;
     for (q = 0; q < b->nins; q++)
       for (k = 0; (uint32_t)k < b->ins[q].nedges; k++) {
         size_t t = b->ins[q].edges[k].to->scratch, z;
@@ -775,24 +794,85 @@ static void pick_regs(em *e, rch_func *f) {
   for (bi = 0; bi < f->nblocks; bi++) {
     rch_block *b = f->blocks[bi];
     c.wt = (uint64_t)1 << (3 * depth[bi]);
-    for (q = 0; q < b->nargs; q++) w[b->argv[q]] += c.wt;
+    for (q = 0; q < b->nargs; q++) {
+      uint32_t a = b->argv[q];
+      w[a] += c.wt;
+      if (bs[bi] < lo[a]) lo[a] = bs[bi];
+      if (bs[bi] > hi[a]) hi[a] = bs[bi];
+    }
     for (q = 0; q < b->nins; q++) {
-      if (b->ins[q].res != RCH_NOVAL) w[b->ins[q].res] += c.wt;
+      uint32_t r = b->ins[q].res;
+      c.pos = bs[bi] + 1 + (uint32_t)q;
+      if (r != RCH_NOVAL) {
+        w[r] += c.wt;
+        if (c.pos < lo[r]) lo[r] = c.pos;
+        if (c.pos > hi[r]) hi[r] = c.pos;
+      }
       rch_ins_foreach_use(&b->ins[q], w_use, &c);
+      /* an edge writes the target's block arguments at this branch */
+      for (k = 0; (uint32_t)k < b->ins[q].nedges; k++) {
+        const rch_edge *ed = &b->ins[q].edges[k];
+        size_t z;
+        for (z = 0; z < ed->to->nargs; z++) {
+          uint32_t a = ed->to->argv[z];
+          if (c.pos < lo[a]) lo[a] = c.pos;
+          if (c.pos > hi[a]) hi[a] = c.pos;
+        }
+      }
+    }
+  }
+  /* stretch intervals over loops: a value touching a loop body lives through all of it */
+  {
+    int changed = 1;
+    while (changed) {
+      changed = 0;
+      for (bi = 0; bi < f->nblocks; bi++) {
+        const rch_block *b = f->blocks[bi];
+        for (q = 0; q < b->nins; q++)
+          for (k = 0; (uint32_t)k < b->ins[q].nedges; k++) {
+            size_t t = b->ins[q].edges[k].to->scratch;
+            uint32_t L, H, v;
+            if (t > bi) continue;
+            L = bs[t]; H = be[bi];
+            for (v = 0; v < nv; v++) {
+              if (lo[v] > hi[v]) continue;
+              if (lo[v] <= H && hi[v] >= L && (lo[v] < L || hi[v] > H)) {
+                /* live into or out of the loop: must cover it entirely */
+                if (lo[v] > L) { lo[v] = L; changed = 1; }
+                if (hi[v] < H) { hi[v] = H; changed = 1; }
+              }
+            }
+          }
+      }
     }
   }
   for (k = 0; k < 5; k++) {
+    ilo[k] = rch_arena_alloc(&e->m->arena, (nv + 1) * 4, 4);
+    ihi[k] = rch_arena_alloc(&e->m->arena, (nv + 1) * 4, 4);
+  }
+  for (;;) {
     uint32_t best = 0, v;
     uint64_t bw = 3; /* a value must be touched at least 4 times to pay for the save/restore */
+    int placed = 0;
     for (v = 0; v < nv; v++) {
       unsigned t = f->vtype[v];
-      if (e->vreg[v] >= 0 || t == RCH_F32 || t == RCH_F64 || w[v] <= bw) continue;
+      if (done[v] || t == RCH_F32 || t == RCH_F64 || w[v] <= bw || lo[v] > hi[v]) continue;
       bw = w[v]; best = v + 1;
     }
     if (!best) break;
-    e->vreg[best - 1] = (int8_t)regs[k];
-    e->saved_reg[e->nsaved++] = regs[k];
+    v = best - 1;
+    done[v] = 1;
+    for (k = 0; k < 5 && !placed; k++) {
+      size_t z;
+      int clash = 0;
+      for (z = 0; z < nass[k]; z++) if (lo[v] <= ihi[k][z] && hi[v] >= ilo[k][z]) { clash = 1; break; }
+      if (clash) continue;
+      ilo[k][nass[k]] = lo[v]; ihi[k][nass[k]++] = hi[v];
+      e->vreg[v] = (int8_t)regs[k];
+      placed = 1;
+    }
   }
+  for (k = 0; k < 5; k++) if (nass[k]) e->saved_reg[e->nsaved++] = regs[k];
 }
 
 
