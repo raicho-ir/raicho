@@ -1,0 +1,40 @@
+; factorial: 20! fits in 64 bits (2432902008176640000), and gcd by Euclid
+func @print_u64(i64) -> i64 cc=c link=extern_decl
+func @print_nl() -> i64 cc=c link=extern_decl
+func @print_sp() -> i64 cc=c link=extern_decl
+
+func @fact(i64) -> i64 cc=c {
+entry(%n: i64):
+  br loop(1, 1, %n)
+loop(%i: i64, %acc: i64, %lim: i64):
+  %acc2 = mul.i64 %acc, %i
+  %i2 = add.i64 %i, 1
+  %c = ule.i64 %i2, %lim
+  brif %c, loop(%i2, %acc2, %lim), done(%acc2)
+done(%r: i64):
+  ret %r
+}
+
+func @gcd(i64, i64) -> i64 cc=c {
+entry(%a: i64, %b: i64):
+  br step(%a, %b)
+step(%x: i64, %y: i64):
+  %z = eq.i64 %y, 0
+  brif %z, fin(%x), more(%x, %y)
+more(%p: i64, %q: i64):
+  %r = urem.i64 %p, %q
+  br step(%q, %r)
+fin(%g: i64):
+  ret %g
+}
+
+func @main() -> i32 cc=c {
+entry():
+  %f = call @fact(20)
+  %u = call @print_u64(%f)
+  %n = call @print_nl()
+  %g = call @gcd(1071, 462)
+  %v = call @print_u64(%g)
+  %w = call @print_nl()
+  ret 0
+}

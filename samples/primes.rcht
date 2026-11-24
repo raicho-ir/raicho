@@ -1,0 +1,48 @@
+; primes: sieve of Eratosthenes over a global byte table, primes below 100
+func @print_u64(i64) -> i64 cc=c link=extern_decl
+func @print_nl() -> i64 cc=c link=extern_decl
+func @print_sp() -> i64 cc=c link=extern_decl
+global @flags: [100 x i8] align=1
+
+func @main() -> i32 cc=c {
+entry():
+  %t = globaladdr @flags
+  br outer(2, %t)
+outer(%i: i64, %tab: ptr):
+  %p = ptradd %tab, %i
+  %f = load.i8 %p
+  %f64 = zext.i64 %f
+  %comp = ne.i64 %f64, 0
+  brif %comp, next(%i, %tab), mark(%i, %tab, %i)
+mark(%k: i64, %t2: ptr, %step: i64):
+  %k2 = add.i64 %k, %step
+  %in = ult.i64 %k2, 100
+  brif %in, put(%k2, %t2, %step), next2(%step, %t2)
+put(%j: i64, %t3: ptr, %s3: i64):
+  %q = ptradd %t3, %j
+  store.i8 %q, 1
+  br mark(%j, %t3, %s3)
+next2(%i4: i64, %t4: ptr):
+  br next(%i4, %t4)
+next(%i5: i64, %t5: ptr):
+  %i6 = add.i64 %i5, 1
+  %more = ult.i64 %i6, 100
+  brif %more, outer(%i6, %t5), show(2, %t5)
+show(%n: i64, %t6: ptr):
+  %p2 = ptradd %t6, %n
+  %g = load.i8 %p2
+  %g64 = zext.i64 %g
+  %isp = eq.i64 %g64, 0
+  brif %isp, out(%n, %t6), skip(%n, %t6)
+out(%m: i64, %t7: ptr):
+  %a = call @print_u64(%m)
+  %b = call @print_sp()
+  br skip(%m, %t7)
+skip(%m2: i64, %t8: ptr):
+  %m3 = add.i64 %m2, 1
+  %c = ult.i64 %m3, 100
+  brif %c, show(%m3, %t8), end()
+end():
+  %nl = call @print_nl()
+  ret 0
+}

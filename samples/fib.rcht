@@ -1,0 +1,32 @@
+; fib: the first 16 Fibonacci numbers, computed with plain recursion
+func @print_u64(i64) -> i64 cc=c link=extern_decl
+func @print_nl() -> i64 cc=c link=extern_decl
+
+func @fib(i64) -> i64 cc=c {
+entry(%n: i64):
+  %small = ult.i64 %n, 2
+  brif %small, base(%n), rec(%n)
+base(%r: i64):
+  ret %r
+rec(%m: i64):
+  %a = sub.i64 %m, 1
+  %b = sub.i64 %m, 2
+  %x = call @fib(%a)
+  %y = call @fib(%b)
+  %s = add.i64 %x, %y
+  ret %s
+}
+
+func @main() -> i32 cc=c {
+entry():
+  br loop(0)
+loop(%i: i64):
+  %f = call @fib(%i)
+  %u = call @print_u64(%f)
+  %v = call @print_nl()
+  %i2 = add.i64 %i, 1
+  %c = ult.i64 %i2, 16
+  brif %c, loop(%i2), done()
+done():
+  ret 0
+}
