@@ -92,6 +92,8 @@ static int find_def(const rch_obj *o, const char *name, uint64_t *addr, lk *l) {
 }
 
 /* ------------------------------------------------------------ imports (PE) */
+static int is_rt(const char *n) { return !strcmp(n, "rt_write") || !strcmp(n, "rt_exit"); }
+
 typedef struct { const char *dll; char dllbuf[64]; const char *name; size_t sym; } imp;
 
 static const char *split_imp(const char *full, char *dll, size_t dn) {
@@ -152,10 +154,15 @@ int rch_exe_link_elf_pe(const rch_obj *o, int fmt, const char *entry, rch_buf *o
     imps = xcalloc(cap, sizeof(imp));
     if (!imps) { fail(l, "out of memory", NULL); goto done; }
     imps[nimp].dll = "kernel32.dll"; imps[nimp].name = "ExitProcess"; imps[nimp++].sym = (size_t)-1;
+    for (i = 0; i < o->nsyms; i++) if (o->syms[i].sec < 0 && !strcmp(o->syms[i].name, "rt_write")) {
+      imps[nimp].dll = "kernel32.dll"; imps[nimp].name = "GetStdHandle"; imps[nimp++].sym = (size_t)-2;
+      imps[nimp].dll = "kernel32.dll"; imps[nimp].name = "WriteFile"; imps[nimp++].sym = (size_t)-2;
+      break;
+    }
     for (i = 0; i < o->nsyms; i++) {
       const obj_sym *s = &o->syms[i];
       uint64_t a;
-      if (s->sec >= 0 || !s->name[0]) continue;
+      if (s->sec >= 0 || !s->name[0] || is_rt(s->name)) continue;
       /* defined elsewhere in the same object? (find_def needs addresses: decide by name only) */
       {
         size_t z; int def = 0;
@@ -198,7 +205,7 @@ int rch_exe_link_elf_pe(const rch_obj *o, int fmt, const char *entry, rch_buf *o
   /* layout */
   hdr_size = fmt == 1 ? 0x400 : 64 + 56 * 5;
   /* stub and thunks are appended to the text class */
-  stub_len = 64 + nimp * 8;
+  stub_len = 64 + nimp * 8 + 16 + 128; /* entry stub, import thunks, runtime helpers */
   stub = xcalloc(stub_len, 1);
   if (!stub) { fail(l, "out of memory", NULL); goto done; }
 
@@ -319,7 +326,7 @@ int rch_exe_link_elf_pe(const rch_obj *o, int fmt, const char *entry, rch_buf *o
         int64_t rel = (int64_t)slot - (int64_t)(sp + z * 8 + 6);
         t[0] = 0xff; t[1] = 0x25; put32(t + 2, (uint32_t)rel);
         t[6] = 0xcc; t[7] = 0xcc;
-        if (imps[z].sym != (size_t)-1) { l->symaddr[imps[z].sym] = sp + z * 8; l->symok[imps[z].sym] = 1; }
+        if (imps[z].sym < o->nsyms) { l->symaddr[imps[z].sym] = sp + z * 8; l->symok[imps[z].sym] = 1; }
       }
     }
     xfree(ilt_at); xfree(iat_at);
@@ -334,7 +341,8 @@ int rch_exe_link_elf_pe(const rch_obj *o, int fmt, const char *entry, rch_buf *o
       l->symaddr[i] = l->addr[s->sec] + s->value; l->symok[i] = 1;
     } else if (s->name[0]) {
       uint64_t a;
-      if (find_def(o, s->name, &a, l)) { l->symaddr[i] = a; l->symok[i] = 1; }
+      if (is_rt(s->name)) { l->symaddr[i] = l->base + text_stub_off + 64 + nimp * 8 + 16 + (!strcmp(s->name, "rt_exit") ? 96 : 0); l->symok[i] = 1; }
+      else if (find_def(o, s->name, &a, l)) { l->symaddr[i] = a; l->symok[i] = 1; }
       else if (s->bind == BIND_WEAK) { l->symaddr[i] = 0; l->symok[i] = 1; }
     }
   }
@@ -370,6 +378,48 @@ int rch_exe_link_elf_pe(const rch_obj *o, int fmt, const char *entry, rch_buf *o
       *p++ = 0xe8; put32(p, (uint32_t)(int64_t)(exit_a - (sa + (uint64_t)(p - stub) + 4))); p += 4;
       *p++ = 0xcc;
       entry_addr = sa;
+    }
+  }
+
+  /* runtime helpers rt_write(fd, buf, len) -> bytes written and rt_exit(code) */
+  {
+    uint8_t *rw = stub + 64 + nimp * 8 + 16, *re = rw + 96;
+    uint64_t rwa = l->base + text_stub_off + 64 + nimp * 8 + 16;
+    if (fmt == 0) {
+      static const uint8_t w[] = {0xb8, 1, 0, 0, 0, 0x0f, 0x05, 0xc3};   /* mov eax,1; syscall; ret */
+      static const uint8_t x[] = {0xb8, 60, 0, 0, 0, 0x0f, 0x05};        /* mov eax,60; syscall */
+      memcpy(rw, w, sizeof w); memcpy(re, x, sizeof x);
+    } else {
+      static const uint8_t pre[] = {0x48, 0x83, 0xec, 0x48,              /* sub rsp,72 */
+                                    0x48, 0x89, 0x54, 0x24, 0x30,        /* mov [rsp+48],rdx */
+                                    0x4c, 0x89, 0x44, 0x24, 0x38,        /* mov [rsp+56],r8 */
+                                    0xb8, 0xf5, 0xff, 0xff, 0xff,        /* mov eax,-11 */
+                                    0x83, 0xf9, 0x01, 0x74, 0x05,        /* cmp ecx,1; je +5 */
+                                    0xb8, 0xf4, 0xff, 0xff, 0xff,        /* mov eax,-12 */
+                                    0x89, 0xc1};                         /* mov ecx,eax */
+      static const uint8_t mid[] = {0x48, 0x89, 0xc1,                    /* mov rcx,rax */
+                                    0x48, 0x8b, 0x54, 0x24, 0x30,        /* mov rdx,[rsp+48] */
+                                    0x4c, 0x8b, 0x44, 0x24, 0x38,        /* mov r8,[rsp+56] */
+                                    0x4c, 0x8d, 0x4c, 0x24, 0x28,        /* lea r9,[rsp+40] */
+                                    0x48, 0xc7, 0x44, 0x24, 0x20, 0, 0, 0, 0}; /* mov qword [rsp+32],0 */
+      static const uint8_t post[] = {0x8b, 0x44, 0x24, 0x28,             /* mov eax,[rsp+40] */
+                                     0x48, 0x83, 0xc4, 0x48, 0xc3};      /* add rsp,72; ret */
+      uint64_t gsh = 0, wf = 0, ex = 0;
+      size_t z, n = 0;
+      for (z = 0; z < nimp; z++) {
+        uint64_t ta = l->base + text_stub_off + 64 + z * 8;
+        if (!strcmp(imps[z].name, "GetStdHandle")) gsh = ta;
+        else if (!strcmp(imps[z].name, "WriteFile")) wf = ta;
+        else if (imps[z].sym == (size_t)-1) ex = ta;
+      }
+      if (gsh) {
+        memcpy(rw + n, pre, sizeof pre); n += sizeof pre;
+        rw[n++] = 0xe8; put32(rw + n, (uint32_t)(int64_t)(gsh - (rwa + n + 4))); n += 4;
+        memcpy(rw + n, mid, sizeof mid); n += sizeof mid;
+        rw[n++] = 0xe8; put32(rw + n, (uint32_t)(int64_t)(wf - (rwa + n + 4))); n += 4;
+        memcpy(rw + n, post, sizeof post);
+      }
+      re[0] = 0xe9; put32(re + 1, (uint32_t)(int64_t)(ex - (rwa + 96 + 5))); /* jmp ExitProcess */
     }
   }
 
