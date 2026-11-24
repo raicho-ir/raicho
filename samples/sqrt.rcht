@@ -1,0 +1,52 @@
+; sqrt: Newton's method in f64, printed as floor(sqrt(2) * 1e9) and floor(pi_approx * 1e6)
+func @print_u64(i64) -> i64 cc=c link=extern_decl
+func @print_nl() -> i64 cc=c link=extern_decl
+func @print_sp() -> i64 cc=c link=extern_decl
+
+func @newton(f64) -> f64 cc=c {
+entry(%a: f64):
+  br it(0, 1.0, %a)
+it(%i: i64, %x: f64, %av: f64):
+  %q = fdiv.f64 %av, %x
+  %s = fadd.f64 %x, %q
+  %nx = fmul.f64 %s, 0.5
+  %i2 = add.i64 %i, 1
+  %c = ult.i64 %i2, 30
+  brif %c, it(%i2, %nx, %av), fin(%nx)
+fin(%r: f64):
+  ret %r
+}
+
+; Leibniz series for pi, 200000 terms
+func @pi() -> f64 cc=c {
+entry():
+  br lp(0, 0.0, 1.0)
+lp(%k: i64, %sum: f64, %sign: f64):
+  %kf = uitofp.f64 %k
+  %k2 = fmul.f64 %kf, 2.0
+  %den = fadd.f64 %k2, 1.0
+  %term = fdiv.f64 %sign, %den
+  %ns = fadd.f64 %sum, %term
+  %nsign = fneg.f64 %sign
+  %kn = add.i64 %k, 1
+  %c = ult.i64 %kn, 200000
+  brif %c, lp(%kn, %ns, %nsign), fin(%ns)
+fin(%r: f64):
+  %p = fmul.f64 %r, 4.0
+  ret %p
+}
+
+func @main() -> i32 cc=c {
+entry():
+  %r = call @newton(2.0)
+  %s = fmul.f64 %r, 1000000000.0
+  %i = fptosi.i64 %s
+  %a = call @print_u64(%i)
+  %b = call @print_nl()
+  %p = call @pi()
+  %q = fmul.f64 %p, 1000000.0
+  %j = fptosi.i64 %q
+  %c = call @print_u64(%j)
+  %d = call @print_nl()
+  ret 0
+}

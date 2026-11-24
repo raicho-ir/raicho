@@ -1,0 +1,37 @@
+; dispatch: a table of function pointers in a global, called through call_indirect
+func @print_u64(i64) -> i64 cc=c link=extern_decl
+func @print_nl() -> i64 cc=c link=extern_decl
+func @sq(i64) -> i64 cc=c {
+entry(%x: i64):
+  %r = mul.i64 %x, %x
+  ret %r
+}
+func @dbl(i64) -> i64 cc=c {
+entry(%x: i64):
+  %r = shl.i64 %x, 1
+  ret %r
+}
+func @neg1(i64) -> i64 cc=c {
+entry(%x: i64):
+  %r = sub.i64 %x, 1
+  ret %r
+}
+global @table: [24 x i8] align=8 = bytes("000000000000000000000000000000000000000000000000") reloc(0, @sq, 0) reloc(8, @dbl, 0) reloc(16, @neg1, 0)
+
+func @main() -> i32 cc=c {
+entry():
+  %t = globaladdr @table
+  br loop(0, 7, %t)
+loop(%i: i64, %v: i64, %tab: ptr):
+  %off = shl.i64 %i, 3
+  %slot = ptradd %tab, %off
+  %fp = load.ptr %slot
+  %nv = call_indirect %fp, sig(i64) -> i64 cc=c(%v)
+  %u = call @print_u64(%nv)
+  %n = call @print_nl()
+  %i2 = add.i64 %i, 1
+  %c = ult.i64 %i2, 3
+  brif %c, loop(%i2, %nv, %tab), done()
+done():
+  ret 0
+}

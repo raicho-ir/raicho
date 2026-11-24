@@ -1,0 +1,49 @@
+; sort: bubble sort of ten numbers held in a global array
+func @print_u64(i64) -> i64 cc=c link=extern_decl
+func @print_nl() -> i64 cc=c link=extern_decl
+func @print_sp() -> i64 cc=c link=extern_decl
+global @arr: [80 x i8] align=8 = bytes("2a00000000000000070000000000000063000000000000000300000000000000110000000000000001000000000000005800000000000000090000000000000032000000000000002000000000000000")
+
+func @main() -> i32 cc=c {
+entry():
+  %a = globaladdr @arr
+  br pass(0, %a)
+pass(%i: i64, %base: ptr):
+  br inner(0, %i, %base)
+inner(%j: i64, %pi: i64, %b2: ptr):
+  %off = shl.i64 %j, 3
+  %p = ptradd %b2, %off
+  %q = ptradd %p, 8
+  %x = load.i64 %p
+  %y = load.i64 %q
+  %gt = ult.i64 %y, %x
+  brif %gt, swap(%j, %pi, %b2, %x, %y), cont(%j, %pi, %b2)
+swap(%j1: i64, %pi1: i64, %b3: ptr, %xx: i64, %yy: i64):
+  %o1 = shl.i64 %j1, 3
+  %pp = ptradd %b3, %o1
+  %qq = ptradd %pp, 8
+  store.i64 %pp, %yy
+  store.i64 %qq, %xx
+  br cont(%j1, %pi1, %b3)
+cont(%j2: i64, %pi2: i64, %b4: ptr):
+  %j3 = add.i64 %j2, 1
+  %lim = sub.i64 9, %pi2
+  %more = ult.i64 %j3, %lim
+  brif %more, inner(%j3, %pi2, %b4), nextpass(%pi2, %b4)
+nextpass(%i3: i64, %b5: ptr):
+  %i4 = add.i64 %i3, 1
+  %mp = ult.i64 %i4, 9
+  brif %mp, pass(%i4, %b5), show(0, %b5)
+show(%k: i64, %b6: ptr):
+  %ko = shl.i64 %k, 3
+  %kp = ptradd %b6, %ko
+  %v = load.i64 %kp
+  %r1 = call @print_u64(%v)
+  %r2 = call @print_sp()
+  %k2 = add.i64 %k, 1
+  %c = ult.i64 %k2, 10
+  brif %c, show(%k2, %b6), fin()
+fin():
+  %r3 = call @print_nl()
+  ret 0
+}

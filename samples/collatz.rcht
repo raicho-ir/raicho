@@ -1,0 +1,42 @@
+; collatz: the start below 1000 with the longest Collatz chain, and that chain's length
+func @print_u64(i64) -> i64 cc=c link=extern_decl
+func @print_nl() -> i64 cc=c link=extern_decl
+func @print_sp() -> i64 cc=c link=extern_decl
+
+func @steps(i64) -> i64 cc=c {
+entry(%n: i64):
+  br loop(%n, 1)
+loop(%x: i64, %len: i64):
+  %one = eq.i64 %x, 1
+  brif %one, fin(%len), go(%x, %len)
+go(%y: i64, %l: i64):
+  %odd = and.i64 %y, 1
+  %isodd = ne.i64 %odd, 0
+  %t = mul.i64 %y, 3
+  %t1 = add.i64 %t, 1
+  %h = lshr.i64 %y, 1
+  %nx = select.i64 %isodd, %t1, %h
+  %l2 = add.i64 %l, 1
+  br loop(%nx, %l2)
+fin(%r: i64):
+  ret %r
+}
+
+func @main() -> i32 cc=c {
+entry():
+  br scan(1, 0, 0)
+scan(%i: i64, %best: i64, %bestlen: i64):
+  %l = call @steps(%i)
+  %better = ult.i64 %bestlen, %l
+  %nb = select.i64 %better, %i, %best
+  %nl = select.i64 %better, %l, %bestlen
+  %i2 = add.i64 %i, 1
+  %c = ult.i64 %i2, 1000
+  brif %c, scan(%i2, %nb, %nl), fin(%nb, %nl)
+fin(%b: i64, %bl: i64):
+  %x1 = call @print_u64(%b)
+  %x2 = call @print_sp()
+  %x3 = call @print_u64(%bl)
+  %x4 = call @print_nl()
+  ret 0
+}

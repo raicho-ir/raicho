@@ -1,0 +1,41 @@
+; fizzbuzz: 1..30 with string constants in read-only data
+func @print_u64(i64) -> i64 cc=c link=extern_decl
+func @print_nl() -> i64 cc=c link=extern_decl
+func @print_str(ptr, i64) -> i64 cc=c link=extern_decl
+global @fizz: [4 x i8] const align=1 = bytes("46697a7a")
+global @buzz: [4 x i8] const align=1 = bytes("42757a7a")
+
+func @main() -> i32 cc=c {
+entry():
+  br loop(1)
+loop(%i: i64):
+  %m3 = urem.i64 %i, 3
+  %m5 = urem.i64 %i, 5
+  %f = eq.i64 %m3, 0
+  %b = eq.i64 %m5, 0
+  brif %f, isf(%i, %b), notf(%i, %b)
+isf(%i1: i64, %b1: i8):
+  %p = globaladdr @fizz
+  %r = call @print_str(%p, 4)
+  brif %b1, isb(%i1), line(%i1)
+isb(%i2: i64):
+  %q = globaladdr @buzz
+  %r2 = call @print_str(%q, 4)
+  br line(%i2)
+notf(%i3: i64, %b3: i8):
+  brif %b3, onlyb(%i3), num(%i3)
+onlyb(%i4: i64):
+  %q2 = globaladdr @buzz
+  %r3 = call @print_str(%q2, 4)
+  br line(%i4)
+num(%i5: i64):
+  %r4 = call @print_u64(%i5)
+  br line(%i5)
+line(%i6: i64):
+  %n = call @print_nl()
+  %i7 = add.i64 %i6, 1
+  %c = ule.i64 %i7, 30
+  brif %c, loop(%i7), done()
+done():
+  ret 0
+}
