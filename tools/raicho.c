@@ -6,6 +6,7 @@
  *   raicho run    in -f func [args...]    reference interpreter
  *   raicho jit    in -f func [args...]    compile in memory and call
  *   raicho cc     in -t x86_64-linux -o out.o [-P PRESET]
+ *   raicho exe    in -t TARGET [-F elf|pe|mz] [-e ENTRY] -o out
  * Input format is detected from the file contents (magic "RCHO"). */
 #include <stdio.h>
 #include <stdlib.h>
@@ -16,11 +17,13 @@ int rch_link_main(int argc, char **argv);
 
 static int usage(void) {
   fprintf(stderr,
-          "usage: raicho <asm|dis|verify|opt|run|jit|cc|link> input [options]\n"
+          "usage: raicho <asm|dis|verify|opt|run|jit|cc|exe|link> input [options]\n"
           "  -o FILE      output file ('-' = stdout)\n"
           "  -P PRESET    O0 | FAST | FULL | FULL+ | FULL@1.0\n"
           "  -f FUNC      function to run (run)\n"
-          "  -t TARGET    target triple (cc)\n"
+          "  -t TARGET    target triple (cc, exe)\n"
+          "  -F FORMAT    executable format: elf | pe | mz (exe)\n"
+          "  -e SYMBOL    entry symbol (exe; default _start, else main)\n"
           "  --fuel N     interpreter step limit\n"
           "  --strict     treat warnings as errors (verify)\n");
   return 2;
@@ -99,7 +102,7 @@ static int emit_module(rch_module *m, const char *out, int binary) {
 }
 
 int main(int argc, char **argv) {
-  const char *cmd, *in = NULL, *out = NULL, *preset = "FULL", *func = NULL, *target = "x86_64-linux";
+  const char *cmd, *in = NULL, *out = NULL, *preset = "FULL", *func = NULL, *target = "x86_64-linux", *fmt = NULL, *entry = NULL;
   uint64_t fuel = 0, args[64];
   size_t nargs = 0;
   int strict = 0, i, rc = 0;
@@ -112,6 +115,8 @@ int main(int argc, char **argv) {
     else if (!strcmp(argv[i], "-P") && i + 1 < argc) preset = argv[++i];
     else if (!strcmp(argv[i], "-f") && i + 1 < argc) func = argv[++i];
     else if (!strcmp(argv[i], "-t") && i + 1 < argc) target = argv[++i];
+    else if (!strcmp(argv[i], "-F") && i + 1 < argc) fmt = argv[++i];
+    else if (!strcmp(argv[i], "-e") && i + 1 < argc) entry = argv[++i];
     else if (!strcmp(argv[i], "--fuel") && i + 1 < argc) fuel = strtoull(argv[++i], NULL, 0);
     else if (!strcmp(argv[i], "--strict")) strict = 1;
     else if (!in) in = argv[i];
@@ -190,6 +195,38 @@ int main(int argc, char **argv) {
         FILE *f = open_out(out);
         rc = !f || rch_obj_write(o, write_cb, f) != RCH_OK;
         if (f && f != stdout) fclose(f);
+      }
+    }
+    if (p) rch_pipeline_free(p);
+    if (o) rch_obj_free(o);
+  } else if (!strcmp(cmd, "exe")) {
+    rch_target *t = rch_target_get(target);
+    rch_pipeline *p = rch_pipeline_parse(preset);
+    rch_obj *o = NULL;
+    rch_diag_list *dl = NULL;
+    int format;
+    if (!fmt) fmt = strstr(target, "windows") || strstr(target, "mingw") ? "pe" : "elf";
+    format = !strcmp(fmt, "elf") ? RCH_EXE_ELF : !strcmp(fmt, "pe") ? RCH_EXE_PE : !strcmp(fmt, "mz") ? RCH_EXE_MZ : -1;
+    if (!t) { fprintf(stderr, "raicho: unsupported target '%s'\n", target); rc = 2; }
+    else if (!p) { fprintf(stderr, "raicho: bad preset '%s'\n", preset); rc = 2; }
+    else if (format < 0) { fprintf(stderr, "raicho: unknown format '%s' (elf, pe, mz)\n", fmt); rc = 2; }
+    else {
+      rch_status st = RCH_OK;
+      if (format != RCH_EXE_MZ) {
+        st = rch_compile_ex(m, t, p, RCH_RA_FAST, RCH_OPT_PIC, &o, &dl);
+        print_diags(in, dl);
+        rch_diag_free(dl);
+      }
+      if (st != RCH_OK) { fprintf(stderr, "raicho: compile failed (%d)\n", (int)st); rc = 1; }
+      else {
+        char err[256];
+        FILE *f = open_out(out);
+        if (!f) rc = 1;
+        else {
+          st = rch_obj_write_exe(o, format, entry, write_cb, f, err, sizeof err);
+          if (st != RCH_OK) { fprintf(stderr, "raicho: link failed: %s\n", err[0] ? err : "error"); rc = 1; }
+          if (f != stdout) fclose(f);
+        }
       }
     }
     if (p) rch_pipeline_free(p);
