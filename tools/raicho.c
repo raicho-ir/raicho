@@ -107,6 +107,8 @@ int main(int argc, char **argv) {
   size_t nargs = 0;
   int strict = 0, i, rc = 0;
   rch_module *m;
+  const char *extra[64];
+  size_t nextra = 0;
   if (argc < 3) return usage();
   cmd = argv[1];
   if (!strcmp(cmd, "link")) return rch_link_main(argc - 1, argv + 1);
@@ -120,11 +122,31 @@ int main(int argc, char **argv) {
     else if (!strcmp(argv[i], "--fuel") && i + 1 < argc) fuel = strtoull(argv[++i], NULL, 0);
     else if (!strcmp(argv[i], "--strict")) strict = 1;
     else if (!in) in = argv[i];
+    else if (!strcmp(cmd, "exe") && nextra < 64) extra[nextra++] = argv[i];
     else if (nargs < 64) args[nargs++] = argv[i][0] == '-' ? (uint64_t)strtoll(argv[i], NULL, 0) : strtoull(argv[i], NULL, 0);
   }
   if (!in) return usage();
   m = load_any(in);
   if (!m) return 1;
+  if (nextra) { /* exe: several inputs are linked into one module first */
+    rch_module *mods[65], *linked = NULL;
+    rch_diag_list *ldl = NULL;
+    size_t k, n = 0;
+    mods[n++] = m;
+    for (k = 0; k < nextra; k++) {
+      mods[n] = load_any(extra[k]);
+      if (!mods[n]) return 1;
+      n++;
+    }
+    if (rch_link_modules(mods, n, &linked, &ldl) != RCH_OK) {
+      for (k = 0; ldl && k < rch_diag_count(ldl); k++) fprintf(stderr, "link: %s: %s\n", rch_diag_code(ldl, k), rch_diag_message(ldl, k));
+      rch_diag_free(ldl);
+      return 1;
+    }
+    rch_diag_free(ldl);
+    for (k = 0; k < n; k++) rch_module_free(mods[k]);
+    m = linked;
+  }
 
   if (!strcmp(cmd, "asm")) {
     rc = emit_module(m, out, 1);

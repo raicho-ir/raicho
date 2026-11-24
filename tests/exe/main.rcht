@@ -1,0 +1,8 @@
+; entry point for the multi-module executable test: get() = helper(5) = (5+100)*10 = 1050
+func @get() -> i64 cc=c link=extern_decl
+func @main() -> i32 cc=c {
+entry():
+  %r = call @get()
+  %t = trunc.i32 %r
+  ret %t
+}
