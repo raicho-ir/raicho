@@ -59,6 +59,7 @@ check: build/raicho
 	sh tests/jit.sh
 	sh tests/coff.sh
 	sh tests/exe.sh
+	sh samples/run.sh
 
 clean:
 	rm -rf build
