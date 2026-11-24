@@ -20,7 +20,7 @@ raicho opt    in -P FULL -o out       presets: O0 FAST FULL FULL+ FULL@1.0
 raicho run    in -f func [args...]    reference interpreter
 raicho jit    in -f func [args...]    compile in memory and call (x86-64 Linux)
 raicho cc     in -P FULL -o out.o     ELF64 relocatable object (x86-64 Linux)
-raicho exe    in -t TARGET [-F elf|pe|mz] [-e ENTRY] -o out   executable image (ELF / PE / DOS MZ)
+raicho exe    in [more...] -t TARGET [-F elf|pe|mz] [-e ENTRY] -o out   executable image (ELF / PE / DOS MZ)
 raicho link   a b ... -o out          merge modules into one
 ```
 
@@ -39,7 +39,7 @@ Input format (text or binary) is detected from the file contents.
 | ELF64 writer, `.eh_frame`, DWARF 5 | done; unwinding through generated frames is tested |
 | JIT | done (x86-64 Linux); no unwind registration |
 | COFF/AMD64 object writer, `x86_64-windows` target (Win64 ABI, `.pdata`/`.xdata` unwind data, DWARF line table with SECREL32) | done; objects are checked with llvm-objdump/llvm-readobj and linked with lld-link, but never executed on Windows |
-| Executable images: `raicho exe -F elf\|pe\|mz` (built-in linker for one object: ELF64 static ET_EXEC, PE32+ console with kernel32 / `lib.dll!name` imports and `.pdata`, DOS MZ) | ELF is run in the tests; PE is checked with llvm-readobj only, never run on Windows; MZ is a 16-bit stub that prints a message and exits (real mode cannot run 64-bit code) |
+| Executable images: `raicho exe -F elf\|pe\|mz` (modules are merged with the module linker, then one object is linked: ELF64 static ET_EXEC, PE32+ console with kernel32 / `lib.dll!name` imports and `.pdata`, DOS MZ) | ELF is run in the tests; PE is checked with llvm-readobj only, never run on Windows; MZ is a 16-bit stub that prints a message and exits (real mode cannot run 64-bit code) |
 | Windows/macOS hosts, AArch64 backend | not implemented |
 | RSL / BURS instruction selection generator, linear-scan register allocation | not implemented (only the simple assignment below) |
 | Module linker (`raicho link`) | done |
