@@ -1,0 +1,31 @@
+; executable images: globals, relocations, calls, loops; main returns 55 + data checks
+global @tab: [16 x i8] align=8 = bytes("0100000000000000020000000000000a")
+global @cnt: [8 x i8] align=8
+global @ptrs: [8 x i8] align=8 = bytes("0000000000000000") reloc(0, @tab, 8)
+
+func @sumto(i64) -> i64 cc=c {
+entry(%n: i64):
+  br loop(1, 0, %n)
+loop(%i: i64, %acc: i64, %m: i64):
+  %a2 = add.i64 %acc, %i
+  %i2 = add.i64 %i, 1
+  %c = ule.i64 %i2, %m
+  brif %c, loop(%i2, %a2, %m), done(%a2)
+done(%r: i64):
+  ret %r
+}
+
+func @main() -> i32 cc=c {
+entry():
+  %s = call @sumto(10)
+  %cp = globaladdr @cnt
+  store.i64 %cp, %s
+  %pp = globaladdr @ptrs
+  %q = load.ptr %pp
+  %v = load.i64 %q
+  %cv = load.i64 %cp
+  %t = add.i64 %cv, %v
+  %t2 = sub.i64 %t, 2
+  %r = trunc.i32 %t2
+  ret %r
+}

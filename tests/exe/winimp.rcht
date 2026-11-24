@@ -1,0 +1,10 @@
+; PE imports: main returns the process id's low bit pattern xor itself (always 0) via two kernel32 calls
+func @GetCurrentProcessId() -> i32 cc=win64 link=extern_decl
+func @GetCurrentThreadId() -> i32 cc=win64 link=extern_decl
+func @main() -> i32 cc=win64 {
+entry():
+  %a = call @GetCurrentProcessId()
+  %b = call @GetCurrentProcessId()
+  %c = xor.i32 %a, %b
+  ret %c
+}
