@@ -35,7 +35,7 @@ Input format (text or binary) is detected from the file contents.
 | Reference interpreter (traps, UB detection, fuel) | done, single-threaded |
 | Optimiser: simplifycfg, dce, instsimplify, mem2reg, gvn, licm, inline, critedge, blockplace | done |
 | Loop unrolling (FULL+): complete unrolling of constant-trip loops of two shapes (self loop, header+body) | done |
-| x86-64 backend, System V ABI, PIC (GOT/PLT relocations) | done; register sharing by live interval for the five callee-saved registers (see below) |
+| x86-64 backend, System V ABI, PIC (GOT/PLT relocations) | done; interval-based register sharing over nine registers (see below) |
 | ELF64 writer, `.eh_frame`, DWARF 5 | done; unwinding through generated frames is tested |
 | JIT | done (x86-64 Linux); no unwind registration |
 | COFF/AMD64 object writer, `x86_64-windows` target (Win64 ABI, `.pdata`/`.xdata` unwind data, DWARF line table with SECREL32) | done; objects are checked with llvm-objdump/llvm-readobj and linked with lld-link, but never executed on Windows |
@@ -54,10 +54,14 @@ Input format (text or binary) is detected from the file contents.
 Each IR value owns an 8-byte stack slot. An instruction loads its operands into
 fixed scratch registers, computes, and stores the result truncated to the value's
 width; loads always extend to 64 bits. On top of that, the most-used integer
-values of a function (weighted by loop depth) live in callee-saved registers
-(rbx, r12-r15). Values whose live intervals (block order, stretched over loops)
-do not overlap share a register; there is no live-range splitting and no float
-registers. Saves and restores are described in `.eh_frame`. The result is correct
+values of a function (weighted by loop depth) live in registers: callee-saved
+rbx and r12-r15 anywhere, and caller-saved r8-r11 for values whose live range
+contains no call, memcpy/memset or atomic read-modify-write. Values whose live
+intervals (block order, stretched over loops) do not overlap share a register;
+there is no live-range splitting and no float registers. Block-argument copies
+are done as a parallel move between registers and slots (cycles go through a
+scratch slot), and add/sub/mul/and/or/xor write their result register directly.
+Saves and restores are described in `.eh_frame`. The result is correct
 for the whole IR (integer, float, memory, atomics, overflow, saturating
 conversions, NaN canonicalisation, traps as `ud2`) but far from optimal; a real
 linear-scan allocator is the main missing piece.
