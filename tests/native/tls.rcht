@@ -1,0 +1,49 @@
+; native differential: thread-local globals (initial-exec), initialised (.tdata) and zeroed (.tbss)
+; c: unsigned long long tls_init(unsigned long long)
+; c: unsigned long long tls_bss(unsigned long long)
+; c: unsigned long long tls_acc(unsigned long long)
+; vec: tls_init 0
+; vec: tls_init 5
+; vec: tls_bss 7
+; vec: tls_bss 18446744073709551615
+; vec: tls_acc 3
+; vec: tls_acc 100
+global @tv: [8 x i8] align=8 tls=ie = bytes("2a00000000000000")
+global @tz: [16 x i8] align=8 tls=ie
+global @tw: [8 x i8] align=8 tls=ie = bytes("0b00000000000000")
+
+func @tls_init(i64) -> i64 cc=c {
+entry(%x: i64):
+  %p = globaladdr @tv
+  %a = load.i64 %p
+  %s = add.i64 %a, %x
+  store.i64 %p, %s
+  %r = load.i64 %p
+  ret %r
+}
+
+func @tls_bss(i64) -> i64 cc=c {
+entry(%x: i64):
+  %p = globaladdr @tz
+  %q = ptradd %p, 8
+  %z0 = load.i64 %q
+  store.i64 %q, %x
+  %v = load.i64 %q
+  %r = add.i64 %v, %z0
+  ret %r
+}
+
+func @tls_acc(i64) -> i64 cc=c {
+entry(%x: i64):
+  %a = globaladdr @tv
+  %b = globaladdr @tw
+  %c = globaladdr @tz
+  %va = load.i64 %a
+  %vb = load.i64 %b
+  %vc = load.i64 %c
+  %s = add.i64 %va, %vb
+  %t = add.i64 %s, %vc
+  %r = add.i64 %t, %x
+  store.i64 %c, %r
+  ret %r
+}

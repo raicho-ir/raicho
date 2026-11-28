@@ -614,9 +614,18 @@ static bool lower_ins(em *e, const rch_ins *in, uint32_t bi, uint32_t nblocks) {
       return true;
     case RCH_OP_GLOBALADDR:
       if (!(in->a & RCH_SYM_FUNC_BIT) && (e->m->globals[in->a].flags & RCH_GF_TLS)) {
-        rch_diag_add(e->dl, "E0001", RCH_SEV_ERROR, (int32_t)e->f->index, -1, -1, "thread-local globals are not supported by this backend yet");
-        e->fail = true;
-        return false;
+        /* initial-exec model: rax = [x@GOTTPOFF] + fs:0 */
+        if (e->os != OS_LINUX) {
+          rch_diag_add(e->dl, "E0001", RCH_SEV_ERROR, (int32_t)e->f->index, -1, -1, "thread-local globals are only supported on Linux");
+          e->fail = true;
+          return false;
+        }
+        u8(e, 0x48); u8(e, 0x8b); u8(e, 0x05); u32(e, 0);                       /* mov rax, [rip+x@gottpoff] */
+        rch_obj_add_reloc(e->o, e->text_sec, e->code->len - 4, RELOC_TLS_IE, objsym(e, in->a), -4);
+        u8(e, 0x64); u8(e, 0x48); u8(e, 0x8b); u8(e, 0x0c); u8(e, 0x25); u32(e, 0); /* mov rcx, fs:0 */
+        u8(e, 0x48); u8(e, 0x01); u8(e, 0xc8);                                  /* add rax, rcx */
+        st(e, in->res, RAX);
+        return true;
       }
       sym_addr(e, RAX, in->a);
       st(e, in->res, RAX);
@@ -1245,13 +1254,30 @@ rch_status rch_x86_64_emit(rch_module *m, int os, unsigned options, rch_obj **ou
     uint64_t off, al = g->align ? g->align : 1;
     int32_t sec;
     if (g->link == RCH_LINK_EXTERN_DECL) {
-      e->gsym[i] = rch_obj_add_symbol(o, g->name, -1, 0, 0, BIND_GLOBAL, SYM_DATA, g->vis);
+      e->gsym[i] = rch_obj_add_symbol(o, g->name, -1, 0, 0, BIND_GLOBAL, (g->flags & RCH_GF_TLS) ? SYM_TLS : SYM_DATA, g->vis);
       continue;
     }
     if (g->flags & RCH_GF_TLS) {
-      rch_diag_add(dl, "E0001", RCH_SEV_ERROR, -1, -1, -1, "thread-local global '%s' is not supported by this backend yet", g->name);
-      rch_v1_obj_free(o);
-      return RCH_ERR_SELECT;
+      if (os != OS_LINUX) {
+        rch_diag_add(dl, "E0001", RCH_SEV_ERROR, -1, -1, -1, "thread-local global '%s' is only supported on Linux", g->name);
+        rch_v1_obj_free(o);
+        return RCH_ERR_SELECT;
+      }
+      sec = g->has_init ? rch_obj_find_section(o, ".tdata") : rch_obj_find_section(o, ".tbss");
+      if (sec < 0) sec = g->has_init ? rch_obj_add_section(o, ".tdata", SEC_TLS_DATA, SECF_READ | SECF_WRITE | SECF_ALLOC, 1)
+                                     : rch_obj_add_section(o, ".tbss", SEC_TLS_BSS, SECF_READ | SECF_WRITE | SECF_ALLOC, 1);
+      if (al > o->secs[sec].align) o->secs[sec].align = (uint32_t)al;
+      if (o->secs[sec].kind == SEC_TLS_BSS) {
+        off = (o->secs[sec].bss_size + al - 1) / al * al;
+        o->secs[sec].bss_size = off + g->size;
+      } else {
+        rch_buf_align(&o->secs[sec].data, (size_t)al);
+        off = o->secs[sec].data.len;
+        if (g->init_len) rch_buf_put(&o->secs[sec].data, g->init, (size_t)(g->init_len < g->size ? g->init_len : g->size));
+        if (g->init_len < g->size) rch_buf_zero(&o->secs[sec].data, (size_t)(g->size - g->init_len));
+      }
+      e->gsym[i] = rch_obj_add_symbol(o, g->name, sec, off, g->size, bind_of(g->link), SYM_TLS, g->vis);
+      continue;
     }
     if (g->section) {
       sec = rch_obj_find_section(o, g->section);
