@@ -46,7 +46,8 @@ Input format (text or binary) is detected from the file contents.
 | Module linker (`raicho link`) | done |
 | DWARF 5 line table, compile unit and function DIEs (ELF) | done; variables and types are not described |
 | CodeView debug output | not implemented |
-| Thread-local globals, stack slot alignment above 16 | rejected with a diagnostic |
+| Thread-local globals (Linux, initial-exec model for every `tls=` setting; no Windows TLS; JIT rejects them) | done |
+| Stack slot alignment above 16 | rejected with a diagnostic |
 
 ### Backend design
 
