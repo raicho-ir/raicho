@@ -1,0 +1,31 @@
+; tls: thread-local globals (.tdata and .tbss) in a static executable; the start-up stub sets up the thread pointer
+func @print_u64(i64) -> i64 cc=c link=extern_decl
+func @print_nl() -> i64 cc=c link=extern_decl
+global @counter: [8 x i8] align=8 tls=ie = bytes("2a00000000000000")
+global @scratch: [24 x i8] align=16 tls=ie
+
+func @bump(i64) -> i64 cc=c {
+entry(%d: i64):
+  %c = globaladdr @counter
+  %v = load.i64 %c
+  %n = add.i64 %v, %d
+  store.i64 %c, %n
+  ret %n
+}
+
+func @main() -> i32 cc=c {
+entry():
+  %a = call @bump(1)
+  %b = call @bump(10)
+  %s = globaladdr @scratch
+  %m = ptradd %s, 16
+  store.i64 %m, %b
+  %z = load.i64 %s
+  %w = load.i64 %m
+  %t = add.i64 %w, %z
+  %p1 = call @print_u64(%a)
+  %n1 = call @print_nl()
+  %p2 = call @print_u64(%t)
+  %n2 = call @print_nl()
+  ret 0
+}

@@ -12,6 +12,7 @@ Small Raicho IR programs that build into stand-alone executables.
 | `sort.rcht` | bubble sort over initialised global data, loads and stores |
 | `sqrt.rcht` | f64 arithmetic, float to int conversion |
 | `dispatch.rcht` | function-pointer table with relocations, `call_indirect` |
+| `tls.rcht` | thread-local globals (`.tdata`/`.tbss`), thread pointer set up by the start stub |
 | `fizzbuzz.rcht` | string constants, branching |
 | `print.rcht` | output library (`print_u64`, `print_nl`, `print_sp`, `print_str`) |
 

@@ -12,6 +12,7 @@ for src in samples/*.rcht; do
   if ! $R exe $inputs -o $T/$name; then echo "FAIL $name: link"; bad=$((bad+1)); continue; fi
   $T/$name > $T/$name.out
   if ! cmp -s $T/$name.out samples/$name.expected; then echo "FAIL $name: output differs"; bad=$((bad+1)); fi
+  [ $name = tls ] && continue # thread-local globals are Linux-only
   $R exe $inputs -t x86_64-windows -o $T/$name.exe || { echo "FAIL $name: pe link"; bad=$((bad+1)); }
 done
 rm -rf $T
