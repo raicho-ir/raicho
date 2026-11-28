@@ -10,6 +10,7 @@
 #include <stdio.h>
 
 #define PG 0x1000u
+#define STUBSZ 96 /* entry stub area ahead of the import thunks */
 
 /* allocation through the host table; the size lives in a 16-byte header */
 static const rch_host_t *g_host;
@@ -121,6 +122,10 @@ int rch_exe_link_elf_pe(const rch_obj *o, int fmt, const char *entry, rch_buf *o
   uint8_t *idata = NULL;
   uint64_t idata_dirsz = 0;
   uint64_t thunk_base = 0;
+  /* thread-local storage (ELF, variant II): the image is copied into a block in .bss at start-up */
+  uint64_t *tlsoff = NULL, tls_filesz = 0, tls_memsz = 0, tls_align = 1, tls_tpoff = 0, tls_img_addr = 0, tls_blk = 0;
+  uint8_t *tls_img = NULL;
+  bool has_tls = false;
   int ok = 0;
   const char *entry_name = entry;
   bool want_main = false;
@@ -139,13 +144,42 @@ int rch_exe_link_elf_pe(const rch_obj *o, int fmt, const char *entry, rch_buf *o
   if (!l->addr || !l->img || !l->cls || !l->symaddr || !l->symok || !l->got) { fail(l, "out of memory", NULL); goto done; }
   for (i = 0; i < nsec; i++) {
     l->cls[i] = sec_class(&o->secs[i]);
-    if (l->cls[i] == -2) { fail(l, "thread-local sections cannot be linked into an executable", NULL); goto done; }
+    if (l->cls[i] == -2) {
+      if (fmt == 1) { fail(l, "thread-local sections cannot be linked into a PE executable", NULL); goto done; }
+      l->cls[i] = -3; has_tls = true;
+    }
     if (l->cls[i] >= 0 && o->secs[i].kind != SEC_BSS) {
       size_t n = o->secs[i].data.len;
       l->img[i] = xcalloc(n ? n : 1, 1);
       if (!l->img[i]) { fail(l, "out of memory", NULL); goto done; }
       if (n) memcpy(l->img[i], o->secs[i].data.data, n);
     }
+  }
+
+  if (has_tls) {
+    uint64_t run = 0;
+    int pass;
+    tlsoff = xcalloc(nsec + 1, 8);
+    if (!tlsoff) { fail(l, "out of memory", NULL); goto done; }
+    for (pass = 0; pass < 2; pass++) {  /* initialised data first, then zero-initialised */
+      for (i = 0; i < nsec; i++) {
+        const obj_sec *sc = &o->secs[i];
+        uint64_t a = sc->align ? sc->align : 1;
+        if (l->cls[i] != -3 || (pass == 0) != (sc->kind == SEC_TLS_DATA)) continue;
+        run = al_up(run, a);
+        tlsoff[i] = run;
+        run += sc->kind == SEC_TLS_DATA ? sc->data.len : sc->bss_size;
+        if (a > tls_align) tls_align = a;
+        if (pass == 0) tls_filesz = run;
+      }
+    }
+    tls_memsz = run;
+    tls_tpoff = al_up(tls_memsz, tls_align);
+    tls_img = xcalloc(tls_filesz + 1, 1);
+    if (!tls_img) { fail(l, "out of memory", NULL); goto done; }
+    for (i = 0; i < nsec; i++) if (l->cls[i] == -3 && o->secs[i].kind == SEC_TLS_DATA && o->secs[i].data.len)
+      memcpy(tls_img + tlsoff[i], o->secs[i].data.data, o->secs[i].data.len);
+    for (i = 0; i < o->nrelocs; i++) if (l->cls[o->relocs[i].sec] == -3) { fail(l, "relocations inside thread-local data are not supported", NULL); goto done; }
   }
 
   /* imports / GOT demand */
@@ -178,7 +212,7 @@ int rch_exe_link_elf_pe(const rch_obj *o, int fmt, const char *entry, rch_buf *o
   for (i = 0; i < o->nrelocs; i++) {
     const obj_reloc *r = &o->relocs[i];
     if (l->cls[r->sec] < 0) continue;
-    if (r->kind == RELOC_GOTPC32 && !l->got[r->sym]) { l->got[r->sym] = 1; got_n++; }
+    if ((r->kind == RELOC_GOTPC32 || r->kind == RELOC_TLS_IE) && !l->got[r->sym]) { l->got[r->sym] = 1; got_n++; }
   }
 
   /* entry */
@@ -205,7 +239,7 @@ int rch_exe_link_elf_pe(const rch_obj *o, int fmt, const char *entry, rch_buf *o
   /* layout */
   hdr_size = fmt == 1 ? 0x400 : 64 + 56 * 5;
   /* stub and thunks are appended to the text class */
-  stub_len = 64 + nimp * 8 + 16 + 128; /* entry stub, import thunks, runtime helpers */
+  stub_len = STUBSZ + nimp * 8 + 16 + 128; /* entry stub, import thunks, runtime helpers */
   stub = xcalloc(stub_len, 1);
   if (!stub) { fail(l, "out of memory", NULL); goto done; }
 
@@ -218,6 +252,11 @@ int rch_exe_link_elf_pe(const rch_obj *o, int fmt, const char *entry, rch_buf *o
       start = al_up(clsend[3] ? clsend[3] : cur, 16);
       clsbase[4] = start;
       for (i = 0; i < nsec; i++) if (l->cls[i] == 4) { start = al_up(start, o->secs[i].align ? o->secs[i].align : 1); l->addr[i] = l->base + start; start += o->secs[i].bss_size; }
+      if (has_tls) {
+        start = al_up(start, 64);
+        tls_blk = l->base + start;
+        start += tls_tpoff + 16; /* the block, then the thread control block (self pointer at tp) */
+      }
       clsend[4] = start;
       break;
     }
@@ -240,6 +279,11 @@ int rch_exe_link_elf_pe(const rch_obj *o, int fmt, const char *entry, rch_buf *o
       start = al_up(start, 8);
       got_base = l->base + start;
       start += got_n * 8;
+      if (has_tls) {
+        start = al_up(start, tls_align);
+        tls_img_addr = l->base + start;
+        start += tls_filesz;
+      }
     }
     clsend[k] = start;
     cur = start;
@@ -319,9 +363,9 @@ int rch_exe_link_elf_pe(const rch_obj *o, int fmt, const char *entry, rch_buf *o
     iat_size = 0;
     /* thunks: jmp [rip+iat] */
     {
-      uint64_t sp = l->base + text_stub_off + 64;
+      uint64_t sp = l->base + text_stub_off + STUBSZ;
       for (z = 0; z < nimp; z++) {
-        uint8_t *t = stub + 64 + z * 8;
+        uint8_t *t = stub + STUBSZ + z * 8;
         uint64_t slot = l->base + idata_rva + iat_at[z];
         int64_t rel = (int64_t)slot - (int64_t)(sp + z * 8 + 6);
         t[0] = 0xff; t[1] = 0x25; put32(t + 2, (uint32_t)rel);
@@ -336,12 +380,15 @@ int rch_exe_link_elf_pe(const rch_obj *o, int fmt, const char *entry, rch_buf *o
   for (i = 0; i < o->nsyms; i++) {
     const obj_sym *s = &o->syms[i];
     if (l->symok[i]) continue;
-    if (s->sec >= 0) {
+    if (s->sec >= 0 && l->cls[s->sec] == -3) { /* thread-local: offset from the thread pointer */
+      l->symaddr[i] = (uint64_t)((int64_t)(tlsoff[s->sec] + s->value) - (int64_t)tls_tpoff);
+      l->symok[i] = 1;
+    } else if (s->sec >= 0) {
       if (l->cls[s->sec] < 0) { l->symaddr[i] = s->value; l->symok[i] = 1; continue; }
       l->symaddr[i] = l->addr[s->sec] + s->value; l->symok[i] = 1;
     } else if (s->name[0]) {
       uint64_t a;
-      if (is_rt(s->name)) { l->symaddr[i] = l->base + text_stub_off + 64 + nimp * 8 + 16 + (!strcmp(s->name, "rt_exit") ? 96 : 0); l->symok[i] = 1; }
+      if (is_rt(s->name)) { l->symaddr[i] = l->base + text_stub_off + STUBSZ + nimp * 8 + 16 + (!strcmp(s->name, "rt_exit") ? 96 : 0); l->symok[i] = 1; }
       else if (find_def(o, s->name, &a, l)) { l->symaddr[i] = a; l->symok[i] = 1; }
       else if (s->bind == BIND_WEAK) { l->symaddr[i] = 0; l->symok[i] = 1; }
     }
@@ -364,6 +411,19 @@ int rch_exe_link_elf_pe(const rch_obj *o, int fmt, const char *entry, rch_buf *o
     else if (fmt == 0) {
       /* xor ebp,ebp; mov rdi,[rsp]; lea rsi,[rsp+8]; call main; mov edi,eax; mov eax,60; syscall */
       static const uint8_t pre[] = {0x31, 0xed, 0x48, 0x8b, 0x3c, 0x24, 0x48, 0x8d, 0x74, 0x24, 0x08};
+      if (has_tls) {
+        /* copy .tdata into the block, store the self pointer at tp, arch_prctl(ARCH_SET_FS, tp) */
+        *p++ = 0xbe; put32(p, (uint32_t)tls_img_addr); p += 4;                 /* mov esi, image */
+        *p++ = 0xbf; put32(p, (uint32_t)tls_blk); p += 4;                      /* mov edi, block */
+        *p++ = 0xb9; put32(p, (uint32_t)tls_filesz); p += 4;                   /* mov ecx, filesz */
+        *p++ = 0xf3; *p++ = 0xa4;                                              /* rep movsb */
+        *p++ = 0xb8; put32(p, (uint32_t)(tls_blk + tls_tpoff)); p += 4;        /* mov eax, tp */
+        *p++ = 0x48; *p++ = 0x89; *p++ = 0x00;                                 /* mov [rax], rax */
+        *p++ = 0x48; *p++ = 0x89; *p++ = 0xc6;                                 /* mov rsi, rax */
+        *p++ = 0xbf; put32(p, 0x1002); p += 4;                                 /* mov edi, ARCH_SET_FS */
+        *p++ = 0xb8; put32(p, 158); p += 4;                                    /* mov eax, arch_prctl */
+        *p++ = 0x0f; *p++ = 0x05;                                              /* syscall */
+      }
       memcpy(p, pre, sizeof pre); p += sizeof pre;
       *p++ = 0xe8; put32(p, (uint32_t)(int64_t)(main_a - (sa + (uint64_t)(p - stub) + 4))); p += 4;
       *p++ = 0x89; *p++ = 0xc7; *p++ = 0xb8; put32(p, 60); p += 4; *p++ = 0x0f; *p++ = 0x05;
@@ -371,7 +431,7 @@ int rch_exe_link_elf_pe(const rch_obj *o, int fmt, const char *entry, rch_buf *o
     } else {
       /* sub rsp,40; call main; mov ecx,eax; call ExitProcess thunk; int3 */
       size_t z; uint64_t exit_a = 0;
-      for (z = 0; z < nimp; z++) if (imps[z].sym == (size_t)-1) exit_a = l->base + text_stub_off + 64 + z * 8;
+      for (z = 0; z < nimp; z++) if (imps[z].sym == (size_t)-1) exit_a = l->base + text_stub_off + STUBSZ + z * 8;
       *p++ = 0x48; *p++ = 0x83; *p++ = 0xec; *p++ = 0x28;
       *p++ = 0xe8; put32(p, (uint32_t)(int64_t)(main_a - (sa + (uint64_t)(p - stub) + 4))); p += 4;
       *p++ = 0x89; *p++ = 0xc1;
@@ -383,8 +443,8 @@ int rch_exe_link_elf_pe(const rch_obj *o, int fmt, const char *entry, rch_buf *o
 
   /* runtime helpers rt_write(fd, buf, len) -> bytes written and rt_exit(code) */
   {
-    uint8_t *rw = stub + 64 + nimp * 8 + 16, *re = rw + 96;
-    uint64_t rwa = l->base + text_stub_off + 64 + nimp * 8 + 16;
+    uint8_t *rw = stub + STUBSZ + nimp * 8 + 16, *re = rw + 96;
+    uint64_t rwa = l->base + text_stub_off + STUBSZ + nimp * 8 + 16;
     if (fmt == 0) {
       static const uint8_t w[] = {0xb8, 1, 0, 0, 0, 0x0f, 0x05, 0xc3};   /* mov eax,1; syscall; ret */
       static const uint8_t x[] = {0xb8, 60, 0, 0, 0, 0x0f, 0x05};        /* mov eax,60; syscall */
@@ -407,7 +467,7 @@ int rch_exe_link_elf_pe(const rch_obj *o, int fmt, const char *entry, rch_buf *o
       uint64_t gsh = 0, wf = 0, ex = 0;
       size_t z, n = 0;
       for (z = 0; z < nimp; z++) {
-        uint64_t ta = l->base + text_stub_off + 64 + z * 8;
+        uint64_t ta = l->base + text_stub_off + STUBSZ + z * 8;
         if (!strcmp(imps[z].name, "GetStdHandle")) gsh = ta;
         else if (!strcmp(imps[z].name, "WriteFile")) wf = ta;
         else if (imps[z].sym == (size_t)-1) ex = ta;
@@ -438,7 +498,7 @@ int rch_exe_link_elf_pe(const rch_obj *o, int fmt, const char *entry, rch_buf *o
     S = l->symaddr[r->sym];
     switch (r->kind) {
       case RELOC_PC32: case RELOC_CALL: v = (int64_t)(S + (uint64_t)r->addend - P); break;
-      case RELOC_GOTPC32: v = (int64_t)(l->got[r->sym] + (uint64_t)r->addend - P); break;
+      case RELOC_GOTPC32: case RELOC_TLS_IE: v = (int64_t)(l->got[r->sym] + (uint64_t)r->addend - P); break;
       case RELOC_ABS64: put64(p, S + (uint64_t)r->addend); continue;
       case RELOC_ABS32: v = (int64_t)(S + (uint64_t)r->addend); if (v < 0 || v > 0xffffffffll) { fail(l, "32-bit absolute relocation out of range", NULL); goto done; } put32(p, (uint32_t)v); continue;
       case RELOC_ADDR32NB: v = (int64_t)(S + (uint64_t)r->addend - l->base); break;
@@ -469,6 +529,7 @@ int rch_exe_link_elf_pe(const rch_obj *o, int fmt, const char *entry, rch_buf *o
         memcpy(im + (l->addr[i] - l->base), l->img[i], o->secs[i].data.len);
       memcpy(im + text_stub_off, stub, stub_len);
       for (i = 0; i < o->nsyms; i++) if (l->got[i]) put64(im + (l->got[i] - l->base), l->symaddr[i]);
+      if (has_tls && tls_filesz) memcpy(im + (tls_img_addr - l->base), tls_img, (size_t)tls_filesz);
       if (idata) memcpy(im + idata_rva, idata, (size_t)idata_size);
 
       if (fmt == 0) {
@@ -492,11 +553,11 @@ int rch_exe_link_elf_pe(const rch_obj *o, int fmt, const char *entry, rch_buf *o
         memcpy(out->data, im, (size_t)fileend);
         {
           uint8_t *h = out->data;
-          memset(h, 0, 64 + 56 * (size_t)(nseg + 1));
+          memset(h, 0, 64 + 56 * (size_t)(nseg + 2));
           h[0] = 0x7f; h[1] = 'E'; h[2] = 'L'; h[3] = 'F'; h[4] = 2; h[5] = 1; h[6] = 1;
           put16(h + 16, 2); put16(h + 18, 62); put32(h + 20, 1);
           put64(h + 24, entry_addr); put64(h + 32, 64); put64(h + 40, 0);
-          put16(h + 52, 64); put16(h + 54, 56); put16(h + 56, (uint32_t)(nseg + 1)); put16(h + 58, 64);
+          put16(h + 52, 64); put16(h + 54, 56); put16(h + 56, (uint32_t)(nseg + 1 + (has_tls ? 1 : 0))); put16(h + 58, 64);
           for (z = 0; (int)z < nseg; z++) {
             uint8_t *ph = h + 64 + 56 * z;
             put32(ph, 1); put32(ph + 4, (uint32_t)segfl[z]);
@@ -506,6 +567,12 @@ int rch_exe_link_elf_pe(const rch_obj *o, int fmt, const char *entry, rch_buf *o
           {
             uint8_t *ph = h + 64 + 56 * (size_t)nseg; /* PT_GNU_STACK: non-executable stack */
             put32(ph, 0x6474e551u); put32(ph + 4, 6); put64(ph + 48, 16);
+          }
+          if (has_tls) { /* PT_TLS */
+            uint8_t *ph = h + 64 + 56 * (size_t)(nseg + 1);
+            put32(ph, 7); put32(ph + 4, 4);
+            put64(ph + 8, tls_img_addr - l->base); put64(ph + 16, tls_img_addr); put64(ph + 24, tls_img_addr);
+            put64(ph + 32, tls_filesz); put64(ph + 40, tls_memsz); put64(ph + 48, tls_align);
           }
         }
         /* The headers live in the first page, ahead of the text. */
@@ -610,7 +677,7 @@ int rch_exe_link_elf_pe(const rch_obj *o, int fmt, const char *entry, rch_buf *o
 done:
   if (l->img) for (i = 0; i < nsec; i++) xfree(l->img[i]);
   xfree(l->addr); xfree(l->img); xfree(l->cls); xfree(l->symaddr); xfree(l->symok); xfree(l->got);
-  xfree(stub); xfree(imps); xfree(idata);
+  xfree(stub); xfree(imps); xfree(idata); xfree(tlsoff); xfree(tls_img);
   return ok;
 }
 
