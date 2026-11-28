@@ -250,24 +250,62 @@ static void sym_addr(em *e, int reg, uint32_t s) {
 
 /* ---------------------------------------------------------- lowering */
 
+/* A value location: a register (reg >= 0) or an rbp-relative slot. */
+typedef struct { int reg; int32_t off; } vloc;
+
+static bool vloc_eq(vloc a, vloc b) { return a.reg >= 0 ? a.reg == b.reg : (b.reg < 0 && a.off == b.off); }
+
+static void vloc_move(em *e, vloc d, vloc s) {
+  if (vloc_eq(d, s)) return;
+  if (d.reg >= 0 && s.reg >= 0) mov_rr(e, d.reg, s.reg);
+  else if (d.reg >= 0) op_m(e, 0, 1, 0x8b, 1, d.reg, RBP, s.off);
+  else if (s.reg >= 0) op_m(e, 0, 1, 0x89, 1, s.reg, RBP, d.off);
+  else {
+    op_m(e, 0, 1, 0x8b, 1, RAX, RBP, s.off);
+    op_m(e, 0, 1, 0x89, 1, RAX, RBP, d.off);
+  }
+}
+
+/* Parallel copy of the edge's arguments into the target's block arguments:
+ * a move is emitted once its destination is no longer needed as a source;
+ * cycles are broken through the scratch slot. */
 static void edge_moves(em *e, const rch_edge *ed) {
-  uint32_t k, n = ed->nargs;
+  uint32_t k, n = ed->nargs, left = 0;
+  vloc src[64], dst[64];
+  uint8_t pend[64];
   if (!n) return;
-  if (n == 1) {
-    uint32_t a = ed->args[0], d = ed->to->argv[0];
-    if (e->vreg[a] >= 0 && e->vreg[a] == e->vreg[d]) return;
-    if (e->vreg[a] < 0 && e->vreg[d] < 0 && voff(e, a) == voff(e, d)) return;
-    ldq(e, RAX, a);
-    stq(e, d, RAX);
+  if (n > 64) { /* very wide edges keep the simple route through memory */
+    for (k = 0; k < n; k++) { ldq(e, RAX, ed->args[k]); op_m(e, 0, 1, 0x89, 1, RAX, RBP, e->scratch_off - (int32_t)(8 * k)); }
+    for (k = 0; k < n; k++) { op_m(e, 0, 1, 0x8b, 1, RAX, RBP, e->scratch_off - (int32_t)(8 * k)); stq(e, ed->to->argv[k], RAX); }
     return;
   }
   for (k = 0; k < n; k++) {
-    ldq(e, RAX, ed->args[k]);
-    op_m(e, 0, 1, 0x89, 1, RAX, RBP, e->scratch_off - (int32_t)(8 * k));
+    uint32_t a = ed->args[k], d = ed->to->argv[k];
+    src[k].reg = e->vreg[a]; src[k].off = e->vreg[a] >= 0 ? 0 : voff(e, a);
+    dst[k].reg = e->vreg[d]; dst[k].off = e->vreg[d] >= 0 ? 0 : voff(e, d);
+    pend[k] = !vloc_eq(src[k], dst[k]);
+    left += pend[k];
   }
-  for (k = 0; k < n; k++) {
-    op_m(e, 0, 1, 0x8b, 1, RAX, RBP, e->scratch_off - (int32_t)(8 * k));
-    stq(e, ed->to->argv[k], RAX);
+  while (left) {
+    int progress = 0;
+    for (k = 0; k < n; k++) {
+      uint32_t z;
+      bool blocked = false;
+      if (!pend[k]) continue;
+      for (z = 0; z < n; z++) if (z != k && pend[z] && vloc_eq(src[z], dst[k])) { blocked = true; break; }
+      if (blocked) continue;
+      vloc_move(e, dst[k], src[k]);
+      pend[k] = 0; left--; progress = 1;
+    }
+    if (!progress) {
+      /* only cycles remain: park one destination's current value in the scratch slot */
+      vloc tmp;
+      uint32_t z;
+      for (k = 0; k < n && !pend[k]; k++) {}
+      tmp.reg = -1; tmp.off = e->scratch_off;
+      vloc_move(e, tmp, dst[k]);
+      for (z = 0; z < n; z++) if (pend[z] && vloc_eq(src[z], dst[k])) src[z] = tmp;
+    }
   }
 }
 
@@ -496,6 +534,31 @@ static bool lower_ins(em *e, const rch_ins *in, uint32_t bi, uint32_t nblocks) {
   uint32_t k;
   switch (in->op) {
     case RCH_OP_ADD: case RCH_OP_SUB: case RCH_OP_MUL: case RCH_OP_AND: case RCH_OP_OR: case RCH_OP_XOR:
+      /* result in a register: operate on it directly. Only the low bits of the operands matter for these
+       * operations, and every reader of a register value extends it again, so the full-width forms are fine. */
+      {
+        int d = e->vreg[in->res];
+        if (d >= 0) {
+          uint32_t x = in->a, y = in->b;
+          int ry = e->vreg[y];
+          bool ok = true;
+          if (d == ry) { if (in->op == RCH_OP_SUB) ok = false; else { x = in->b; y = in->a; ry = e->vreg[y]; } }
+          if (ok) {
+            int rs = ry;
+            if (e->vreg[x] != d) ldq(e, d, x);
+            if (rs < 0) { ldq(e, RCX, y); rs = RCX; }
+            switch (in->op) {
+              case RCH_OP_ADD: alu(e, ADD, d, rs); break;
+              case RCH_OP_SUB: alu(e, SUB, d, rs); break;
+              case RCH_OP_MUL: op_r(e, 0, 1, 0x0faf, 2, d, rs); break;
+              case RCH_OP_AND: alu(e, AND, d, rs); break;
+              case RCH_OP_OR: alu(e, OR_, d, rs); break;
+              default: alu(e, XOR, d, rs); break;
+            }
+            return true;
+          }
+        }
+      }
       ld(e, RAX, in->a, EXT_Z); ld(e, RCX, in->b, EXT_Z);
       switch (in->op) {
         case RCH_OP_ADD: alu(e, ADD, RAX, RCX); break;
@@ -768,6 +831,7 @@ static void w_use(void *c, uint32_t *v) {
  * and back to the branches that feed block arguments) do not overlap. */
 static void pick_regs(em *e, rch_func *f) {
   static const int regs[5] = {RBX, R12, R13, R14, R15};
+  static const int cregs[4] = {R8, R9, R10, R11}; /* caller-saved: only for intervals without clobbering instructions */
   size_t bi, q, nv = f->nvals;
   uint64_t *w = rch_arena_alloc(&e->m->arena, (nv + 1) * 8, 8);
   uint32_t *lo = rch_arena_alloc(&e->m->arena, (nv + 1) * 4, 4);
@@ -776,7 +840,9 @@ static void pick_regs(em *e, rch_func *f) {
   uint32_t *be = rch_arena_alloc(&e->m->arena, (f->nblocks + 1) * 4, 4);
   uint8_t *depth = rch_arena_alloc(&e->m->arena, f->nblocks + 1, 1);
   uint8_t *done = rch_arena_alloc(&e->m->arena, nv + 1, 1);
-  uint32_t pos = 0;
+  uint32_t pos = 0, *clob;
+  uint32_t *cilo[4], *cihi[4];
+  size_t cnass[4] = {0};
   uint32_t *ilo[5], *ihi[5];
   size_t nass[5] = {0};
   wctx c;
@@ -830,6 +896,26 @@ static void pick_regs(em *e, rch_func *f) {
       }
     }
   }
+  /* positions of instructions that use r8-r11 or the argument registers */
+  clob = rch_arena_alloc(&e->m->arena, ((size_t)pos + 2) * 4, 4);
+  {
+    uint32_t cnt = 0, pp = 0;
+    for (bi = 0; bi < f->nblocks; bi++) {
+      const rch_block *b = f->blocks[bi];
+      clob[pp++] = cnt;
+      for (q = 0; q < b->nins; q++) {
+        switch (b->ins[q].op) {
+          case RCH_OP_CALL: case RCH_OP_CALL_INDIRECT: case RCH_OP_MEMCPY: case RCH_OP_MEMSET:
+          case RCH_OP_ARMW_XCHG: case RCH_OP_ARMW_ADD: case RCH_OP_ARMW_SUB: case RCH_OP_ARMW_AND:
+          case RCH_OP_ARMW_OR: case RCH_OP_ARMW_XOR: case RCH_OP_ACAS: cnt++; break;
+          default: break;
+        }
+        clob[pp++] = cnt;
+      }
+      clob[pp++] = cnt;
+    }
+  }
+
   /* stretch intervals over loops: a value touching a loop body lives through all of it */
   {
     int changed = 1;
@@ -859,10 +945,14 @@ static void pick_regs(em *e, rch_func *f) {
     ilo[k] = rch_arena_alloc(&e->m->arena, (nv + 1) * 4, 4);
     ihi[k] = rch_arena_alloc(&e->m->arena, (nv + 1) * 4, 4);
   }
+  for (k = 0; k < 4; k++) {
+    cilo[k] = rch_arena_alloc(&e->m->arena, (nv + 1) * 4, 4);
+    cihi[k] = rch_arena_alloc(&e->m->arena, (nv + 1) * 4, 4);
+  }
   for (;;) {
     uint32_t best = 0, v;
-    uint64_t bw = 3; /* a value must be touched at least 4 times to pay for the save/restore */
-    int placed = 0;
+    uint64_t bw = 1; /* touched at least twice; callee-saved registers need four touches to pay for the save/restore */
+    int placed = 0, callfree;
     for (v = 0; v < nv; v++) {
       unsigned t = f->vtype[v];
       if (done[v] || t == RCH_F32 || t == RCH_F64 || w[v] <= bw || lo[v] > hi[v]) continue;
@@ -871,6 +961,23 @@ static void pick_regs(em *e, rch_func *f) {
     if (!best) break;
     v = best - 1;
     done[v] = 1;
+    /* no clobbering instruction inside the interval, and not a parameter (those are moved in the prologue) */
+    callfree = lo[v] > bs[0] + 0 && clob[hi[v]] == clob[lo[v] > 0 ? lo[v] - 1 : 0];
+    if (callfree && f->nblocks) {
+      size_t z2;
+      for (z2 = 0; z2 < f->blocks[0]->nargs; z2++) if (f->blocks[0]->argv[z2] == v) callfree = 0;
+    }
+    for (k = 0; k < 4 && callfree && !placed; k++) {
+      size_t z;
+      int clash = 0;
+      for (z = 0; z < cnass[k]; z++) if (lo[v] <= cihi[k][z] && hi[v] >= cilo[k][z]) { clash = 1; break; }
+      if (clash) continue;
+      cilo[k][cnass[k]] = lo[v]; cihi[k][cnass[k]++] = hi[v];
+      e->vreg[v] = (int8_t)cregs[k];
+      placed = 1;
+    }
+    if (placed) continue;
+    if (w[v] <= 3) continue;
     for (k = 0; k < 5 && !placed; k++) {
       size_t z;
       int clash = 0;
