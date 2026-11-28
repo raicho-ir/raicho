@@ -39,7 +39,7 @@ Input format (text or binary) is detected from the file contents.
 | ELF64 writer, `.eh_frame`, DWARF 5 | done; unwinding through generated frames is tested |
 | JIT | done (x86-64 Linux); no unwind registration |
 | COFF/AMD64 object writer, `x86_64-windows` target (Win64 ABI, `.pdata`/`.xdata` unwind data, DWARF line table with SECREL32) | done; objects are checked with llvm-objdump/llvm-readobj and linked with lld-link, but never executed on Windows |
-| Executable images: `raicho exe -F elf\|pe\|mz` (modules are merged with the module linker, then one object is linked: ELF64 static ET_EXEC, PE32+ console with kernel32 / `lib.dll!name` imports and `.pdata`, DOS MZ) | ELF is run in the tests; PE is checked with llvm-readobj only, never run on Windows; MZ is a 16-bit stub that prints a message and exits (real mode cannot run 64-bit code) |
+| Executable images: `raicho exe -F elf\|pe\|mz` (modules are merged with the module linker, then one object is linked: ELF64 static ET_EXEC, PE32+ console with kernel32 / `lib.dll!name` imports and `.pdata`, DOS MZ) | ELF runs natively; PE runs under Wine 9 (all samples, exit codes, kernel32 imports; `tests/os.sh`); MZ runs under DOSBox but is only a 16-bit stub that prints a message and exits with status 1 (real mode cannot run 64-bit code). Not tested on real Windows or DOS |
 | Built-in runtime helpers `rt_write` / `rt_exit` for executables (Linux syscalls, kernel32 on Windows) | done; see `samples/` |
 | Windows/macOS hosts, AArch64 backend | not implemented |
 | RSL / BURS instruction selection generator, linear-scan register allocation | not implemented (only the simple assignment below) |
