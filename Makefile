@@ -60,6 +60,7 @@ check: build/raicho
 	sh tests/coff.sh
 	sh tests/exe.sh
 	sh samples/run.sh
+	sh tests/os.sh
 
 clean:
 	rm -rf build
