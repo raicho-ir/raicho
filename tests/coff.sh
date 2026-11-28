@@ -5,6 +5,7 @@ R=${RAICHO:-build/raicho}
 command -v llvm-objdump >/dev/null 2>&1 || { echo "coff: llvm-objdump missing, skipped"; exit 0; }
 T=${TMPDIR:-/tmp}/rch-coff.$$; mkdir -p $T; n=0; bad=0
 for f in tests/native/*.rcht tests/ir/*.rcht tests/link/*.rcht; do
+  case $f in *tls.rcht) continue;; esac  # thread-local globals are Linux-only
   n=$((n+1))
   if ! $R cc -t x86_64-windows "$f" -o $T/a.obj 2>/dev/null; then echo "cc failed: $f"; bad=$((bad+1)); continue; fi
   llvm-objdump -d -r $T/a.obj >/dev/null 2>&1 || { echo "objdump failed: $f"; bad=$((bad+1)); continue; }
