@@ -610,7 +610,14 @@ static bool lower_ins(em *e, const rch_ins *in, uint32_t bi, uint32_t nblocks) {
       st(e, in->res, RAX);
       return true;
     case RCH_OP_SHL: case RCH_OP_LSHR: case RCH_OP_ASHR:
-      ld(e, RAX, in->a, in->op == RCH_OP_ASHR ? EXT_S : EXT_Z); ld(e, RCX, in->b, EXT_Z);
+      ld(e, RAX, in->a, in->op == RCH_OP_ASHR ? EXT_S : EXT_Z);
+      if (e->isconst[in->b]) { /* the amount is taken modulo the width */
+        op_r(e, 0, 1, 0xc1, 1, in->op == RCH_OP_SHL ? 4 : in->op == RCH_OP_LSHR ? 5 : 7, RAX);
+        u8(e, (uint32_t)(cval(e, in->b, 0) & (bits - 1)));
+        st(e, in->res, RAX);
+        return true;
+      }
+      ld(e, RCX, in->b, EXT_Z);
       op_r(e, 0, 0, 0x81, 1, 4, RCX); u32(e, bits - 1);
       op_r(e, 0, 1, 0xd3, 1, in->op == RCH_OP_SHL ? 4 : in->op == RCH_OP_LSHR ? 5 : 7, RAX);
       st(e, in->res, RAX);
@@ -646,6 +653,17 @@ static bool lower_ins(em *e, const rch_ins *in, uint32_t bi, uint32_t nblocks) {
       return true;
     case RCH_OP_EQ: case RCH_OP_NE: case RCH_OP_ULT: case RCH_OP_ULE: case RCH_OP_SLT: case RCH_OP_SLE: {
       int ext = (in->op == RCH_OP_SLT || in->op == RCH_OP_SLE) ? EXT_S : EXT_Z;
+      if (tbytes(e->f->vtype[in->a]) == 8 && e->vreg[in->a] >= 0 && !e->isconst[in->a]) {
+        /* 64-bit compare straight on the register: no extension is needed */
+        int ra = e->vreg[in->a];
+        if (e->isconst[in->b] && fits32(cval(e, in->b, ext))) { op_r(e, 0, 1, 0x81, 1, 7, ra); u32(e, (uint32_t)cval(e, in->b, ext)); }
+        else { ld(e, RCX, in->b, ext); alu(e, CMP, ra, RCX); }
+        op_r(e, 0, 0, 0x0f90u + (unsigned)cmp_cc(in->op), 2, 0, RAX);
+        op_r(e, 0, 0, 0x0fb6, 2, RAX, RAX);
+        st(e, in->res, RAX);
+        e->fuse_ok = true; e->fuse_cc = cmp_cc(in->op); e->fuse_res = in->res;
+        return true;
+      }
       ld(e, RAX, in->a, ext);
       if (e->isconst[in->b] && fits32(cval(e, in->b, ext))) { op_r(e, 0, 1, 0x81, 1, 7, RAX); u32(e, (uint32_t)cval(e, in->b, ext)); }
       else { ld(e, RCX, in->b, ext); alu(e, CMP, RAX, RCX); }
@@ -799,6 +817,7 @@ static bool lower_ins(em *e, const rch_ins *in, uint32_t bi, uint32_t nblocks) {
       st(e, in->res, RAX);
       return true;
     case RCH_OP_ICONST: case RCH_OP_FCONST:
+      if (in->op == RCH_OP_ICONST && e->isconst[in->res]) return true; /* rematerialised at every use */
       mov_ri(e, RAX, rch_ins_imm64(in));
       st(e, in->res, RAX);
       return true;
