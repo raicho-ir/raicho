@@ -61,6 +61,9 @@ intervals (block order, stretched over loops) do not overlap share a register;
 there is no live-range splitting and no float registers. Block-argument copies
 are done as a parallel move between registers and slots (cycles go through a
 scratch slot), and add/sub/mul/and/or/xor write their result register directly.
+Integer constants are rematerialised at each use (never given a register), fold into
+immediate operands of ALU ops and compares, and an integer compare directly followed by
+its `brif` branches on the compare's flags.
 Saves and restores are described in `.eh_frame`. The result is correct
 for the whole IR (integer, float, memory, atomics, overflow, saturating
 conversions, NaN canonicalisation, traps as `ud2`) but far from optimal; a real
