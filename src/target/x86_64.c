@@ -46,6 +46,9 @@ typedef struct em {
   size_t *div_fix, ndiv, capdiv;
   size_t *al_fix, nal, capal;
   int32_t scratch_off;
+  bool fuse_ok;       /* the previous instruction was an integer compare whose flags are still live */
+  int fuse_cc;
+  uint32_t fuse_res;
   int32_t vbase;
   finfo *fi;
   int32_t slot_base;
@@ -54,6 +57,8 @@ typedef struct em {
   size_t nlines, caplines;
   uint32_t last_loc;
   int8_t *vreg;           /* value -> callee-saved register, or -1 */
+  uint8_t *isconst;       /* value defined by an integer constant: rematerialised instead of loaded */
+  uint64_t *ival;
   int nsaved;
   int os;
   int saved_reg[8];
@@ -142,9 +147,22 @@ static void ld_mem(em *e, int reg, int base, int32_t off, unsigned bytes, int ex
   }
 }
 
+/* the constant's value as `ld` would produce it: truncated to its width, then zero or sign extended */
+static uint64_t cval(em *e, uint32_t v, int ext) {
+  uint64_t x = e->ival[v];
+  switch (tbytes(e->f->vtype[v])) {
+    case 1: return ext ? (uint64_t)(int64_t)(int8_t)x : (uint64_t)(uint8_t)x;
+    case 2: return ext ? (uint64_t)(int64_t)(int16_t)x : (uint64_t)(uint16_t)x;
+    case 4: return ext ? (uint64_t)(int64_t)(int32_t)x : (uint64_t)(uint32_t)x;
+    default: return x;
+  }
+}
+static bool fits32(uint64_t v) { return (int64_t)v >= INT32_MIN && (int64_t)v <= INT32_MAX; }
+
 static void ld(em *e, int reg, uint32_t v, int ext) {
   unsigned nb = tbytes(e->f->vtype[v]);
   int r = e->vreg[v];
+  if (e->isconst[v]) { mov_ri(e, reg, cval(e, v, ext)); return; }
   if (r < 0) { ld_mem(e, reg, RBP, voff(e, v), nb, ext); return; }
   switch (nb) {
     case 1: op_r(e, 0, ext ? 1 : 0, ext ? 0x0fbe : 0x0fb6, 2, reg, r); break;
@@ -156,7 +174,8 @@ static void ld(em *e, int reg, uint32_t v, int ext) {
 
 /* full 8-byte copies, used for block-argument moves */
 static void ldq(em *e, int reg, uint32_t v) {
-  if (e->vreg[v] >= 0) alu(e, 0x89, reg, e->vreg[v]);
+  if (e->isconst[v]) mov_ri(e, reg, cval(e, v, 0));
+  else if (e->vreg[v] >= 0) alu(e, 0x89, reg, e->vreg[v]);
   else op_m(e, 0, 1, 0x8b, 1, reg, RBP, voff(e, v));
 }
 static void stq(em *e, uint32_t v, int reg) {
@@ -251,13 +270,17 @@ static void sym_addr(em *e, int reg, uint32_t s) {
 /* ---------------------------------------------------------- lowering */
 
 /* A value location: a register (reg >= 0) or an rbp-relative slot. */
-typedef struct { int reg; int32_t off; } vloc;
+typedef struct { int reg; int32_t off; uint64_t imm; } vloc; /* reg == -2: the constant imm */
 
-static bool vloc_eq(vloc a, vloc b) { return a.reg >= 0 ? a.reg == b.reg : (b.reg < 0 && a.off == b.off); }
+static bool vloc_eq(vloc a, vloc b) { if (a.reg == -2 || b.reg == -2) return false; return a.reg >= 0 ? a.reg == b.reg : (b.reg < 0 && a.off == b.off); }
 
 static void vloc_move(em *e, vloc d, vloc s) {
   if (vloc_eq(d, s)) return;
-  if (d.reg >= 0 && s.reg >= 0) mov_rr(e, d.reg, s.reg);
+  if (s.reg == -2) {
+    if (d.reg >= 0) mov_ri(e, d.reg, s.imm);
+    else if (fits32(s.imm)) { op_m(e, 0, 1, 0xc7, 1, 0, RBP, d.off); u32(e, (uint32_t)s.imm); }
+    else { mov_ri(e, RAX, s.imm); op_m(e, 0, 1, 0x89, 1, RAX, RBP, d.off); }
+  } else if (d.reg >= 0 && s.reg >= 0) mov_rr(e, d.reg, s.reg);
   else if (d.reg >= 0) op_m(e, 0, 1, 0x8b, 1, d.reg, RBP, s.off);
   else if (s.reg >= 0) op_m(e, 0, 1, 0x89, 1, s.reg, RBP, d.off);
   else {
@@ -281,8 +304,9 @@ static void edge_moves(em *e, const rch_edge *ed) {
   }
   for (k = 0; k < n; k++) {
     uint32_t a = ed->args[k], d = ed->to->argv[k];
-    src[k].reg = e->vreg[a]; src[k].off = e->vreg[a] >= 0 ? 0 : voff(e, a);
-    dst[k].reg = e->vreg[d]; dst[k].off = e->vreg[d] >= 0 ? 0 : voff(e, d);
+    src[k].reg = e->vreg[a]; src[k].off = e->vreg[a] >= 0 ? 0 : voff(e, a); src[k].imm = 0;
+    if (e->isconst[a]) { src[k].reg = -2; src[k].imm = cval(e, a, 0); }
+    dst[k].reg = e->vreg[d]; dst[k].off = e->vreg[d] >= 0 ? 0 : voff(e, d); dst[k].imm = 0;
     pend[k] = !vloc_eq(src[k], dst[k]);
     left += pend[k];
   }
@@ -302,7 +326,7 @@ static void edge_moves(em *e, const rch_edge *ed) {
       vloc tmp;
       uint32_t z;
       for (k = 0; k < n && !pend[k]; k++) {}
-      tmp.reg = -1; tmp.off = e->scratch_off;
+      tmp.reg = -1; tmp.off = e->scratch_off; tmp.imm = 0;
       vloc_move(e, tmp, dst[k]);
       for (z = 0; z < n; z++) if (pend[z] && vloc_eq(src[z], dst[k])) src[z] = tmp;
     }
@@ -532,6 +556,10 @@ static void test_rax(em *e) { alu(e, 0x85, RAX, RAX); }
 static bool lower_ins(em *e, const rch_ins *in, uint32_t bi, uint32_t nblocks) {
   unsigned t = in->type, bits = rch_type_bits(t);
   uint32_t k;
+  bool fuse = e->fuse_ok;
+  int fuse_cc = e->fuse_cc;
+  uint32_t fuse_res = e->fuse_res;
+  e->fuse_ok = false;
   switch (in->op) {
     case RCH_OP_ADD: case RCH_OP_SUB: case RCH_OP_MUL: case RCH_OP_AND: case RCH_OP_OR: case RCH_OP_XOR:
       /* result in a register: operate on it directly. Only the low bits of the operands matter for these
@@ -543,6 +571,17 @@ static bool lower_ins(em *e, const rch_ins *in, uint32_t bi, uint32_t nblocks) {
           int ry = e->vreg[y];
           bool ok = true;
           if (d == ry) { if (in->op == RCH_OP_SUB) ok = false; else { x = in->b; y = in->a; ry = e->vreg[y]; } }
+          if (ok && e->isconst[y] && !e->isconst[x] && fits32(cval(e, y, 1))) {
+            /* register op immediate (sign-extended; only the low bits matter) */
+            uint32_t imm = (uint32_t)cval(e, y, 1);
+            if (e->vreg[x] != d) ldq(e, d, x);
+            if (in->op == RCH_OP_MUL) { op_r(e, 0, 1, 0x69, 1, d, d); u32(e, imm); }
+            else {
+              unsigned n = in->op == RCH_OP_ADD ? 0 : in->op == RCH_OP_OR ? 1 : in->op == RCH_OP_AND ? 4 : in->op == RCH_OP_SUB ? 5 : 6;
+              op_r(e, 0, 1, 0x81, 1, (int)n, d); u32(e, imm);
+            }
+            return true;
+          }
           if (ok) {
             int rs = ry;
             if (e->vreg[x] != d) ldq(e, d, x);
@@ -607,11 +646,13 @@ static bool lower_ins(em *e, const rch_ins *in, uint32_t bi, uint32_t nblocks) {
       return true;
     case RCH_OP_EQ: case RCH_OP_NE: case RCH_OP_ULT: case RCH_OP_ULE: case RCH_OP_SLT: case RCH_OP_SLE: {
       int ext = (in->op == RCH_OP_SLT || in->op == RCH_OP_SLE) ? EXT_S : EXT_Z;
-      ld(e, RAX, in->a, ext); ld(e, RCX, in->b, ext);
-      alu(e, CMP, RAX, RCX);
+      ld(e, RAX, in->a, ext);
+      if (e->isconst[in->b] && fits32(cval(e, in->b, ext))) { op_r(e, 0, 1, 0x81, 1, 7, RAX); u32(e, (uint32_t)cval(e, in->b, ext)); }
+      else { ld(e, RCX, in->b, ext); alu(e, CMP, RAX, RCX); }
       op_r(e, 0, 0, 0x0f90u + (unsigned)cmp_cc(in->op), 2, 0, RAX);
       op_r(e, 0, 0, 0x0fb6, 2, RAX, RAX);
       st(e, in->res, RAX);
+      e->fuse_ok = true; e->fuse_cc = cmp_cc(in->op); e->fuse_res = in->res; /* mov/movzx/setcc leave the flags alone */
       return true;
     }
     case RCH_OP_FADD: case RCH_OP_FSUB: case RCH_OP_FMUL: case RCH_OP_FDIV: {
@@ -712,9 +753,13 @@ static bool lower_ins(em *e, const rch_ins *in, uint32_t bi, uint32_t nblocks) {
       return true;
     case RCH_OP_BRIF: {
       size_t p;
-      ld(e, RAX, in->a, EXT_Z);
-      test_rax(e);
-      p = jcc32(e, CC_E);
+      if (fuse && fuse_res == in->a) {
+        p = jcc32(e, fuse_cc ^ 1); /* branch on the compare's own flags: jump when the condition is false */
+      } else {
+        ld(e, RAX, in->a, EXT_Z);
+        test_rax(e);
+        p = jcc32(e, CC_E);
+      }
       edge_moves(e, &in->edges[0]);
       jmp_block(e, in->edges[0].to->scratch);
       here32(e, p);
@@ -955,7 +1000,7 @@ static void pick_regs(em *e, rch_func *f) {
     int placed = 0, callfree;
     for (v = 0; v < nv; v++) {
       unsigned t = f->vtype[v];
-      if (done[v] || t == RCH_F32 || t == RCH_F64 || w[v] <= bw || lo[v] > hi[v]) continue;
+      if (done[v] || e->isconst[v] || t == RCH_F32 || t == RCH_F64 || w[v] <= bw || lo[v] > hi[v]) continue;
       bw = w[v]; best = v + 1;
     }
     if (!best) break;
@@ -1011,6 +1056,19 @@ static void emit_func(em *e, rch_func *f) {
       const rch_ins *in = &b->ins[q];
       uint32_t z;
       for (z = 0; z < in->nedges; z++) if (in->edges[z].nargs > maxn) maxn = in->edges[z].nargs;
+    }
+  }
+  e->isconst = rch_arena_alloc(&e->m->arena, f->nvals + 1, 1);
+  e->ival = rch_arena_alloc(&e->m->arena, (f->nvals + 1) * 8, 8);
+  memset(e->isconst, 0, f->nvals + 1);
+  for (bi = 0; bi < f->nblocks; bi++) {
+    const rch_block *b = f->blocks[bi];
+    for (q = 0; q < b->nins; q++) {
+      const rch_ins *in = &b->ins[q];
+      if (in->op == RCH_OP_ICONST && in->res != RCH_NOVAL && f->vtype[in->res] != RCH_F32 && f->vtype[in->res] != RCH_F64) {
+        e->isconst[in->res] = 1;
+        e->ival[in->res] = rch_ins_imm64(in);
+      }
     }
   }
   pick_regs(e, f);
@@ -1111,6 +1169,7 @@ static void emit_func(em *e, rch_func *f) {
   for (bi = 0; bi < f->nblocks; bi++) {
     const rch_block *b = f->blocks[bi];
     e->block_off[bi] = e->code->len;
+    e->fuse_ok = false;
     for (q = 0; q < b->nins && !e->fail; q++) {
       uint32_t lc = b->ins[q].loc;
       if (lc && lc != e->last_loc && lc < e->m->nlocs) {
