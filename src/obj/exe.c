@@ -10,7 +10,7 @@
 #include <stdio.h>
 
 #define PG 0x1000u
-#define STUBSZ 96 /* entry stub area ahead of the import thunks */
+#define STUBSZ 128 /* entry stub area ahead of the import thunks */
 
 /* allocation through the host table; the size lives in a 16-byte header */
 static const rch_host_t *g_host;
@@ -80,6 +80,28 @@ static void put32(uint8_t *p, uint32_t v) { memcpy(p, &v, 4); }
 static void put64(uint8_t *p, uint64_t v) { memcpy(p, &v, 8); }
 static void put16(uint8_t *p, uint32_t v) { p[0] = (uint8_t)v; p[1] = (uint8_t)(v >> 8); }
 
+/* tiny encoders for the AArch64 / RISC-V start-up stubs and relocations */
+static uint8_t *a64_mov32(uint8_t *p, int rd, uint32_t v) {
+  put32(p, 0xd2800000u | (v & 0xffffu) << 5 | (unsigned)rd);
+  put32(p + 4, 0xf2a00000u | (v >> 16) << 5 | (unsigned)rd);
+  return p + 8;
+}
+static uint8_t *w32p(uint8_t *p, uint32_t v) { put32(p, v); return p + 4; }
+static uint32_t rv_i(uint32_t op, uint32_t f3, int rd, int rs1, int32_t imm) {
+  return op | (uint32_t)rd << 7 | f3 << 12 | (uint32_t)rs1 << 15 | ((uint32_t)imm & 0xfffu) << 20;
+}
+static uint32_t rv_j(int rd, int64_t d) {
+  uint32_t u = (uint32_t)d;
+  return 0x6fu | (uint32_t)rd << 7 | ((u >> 20) & 1u) << 31 | ((u >> 1) & 0x3ffu) << 21 | ((u >> 11) & 1u) << 20 | ((u >> 12) & 0xffu) << 12;
+}
+static uint8_t *rv_li32(uint8_t *p, int rd, uint32_t v) {
+  uint32_t hi = (v + 0x800u) >> 12;
+  int32_t lo = (int32_t)(v - (hi << 12));
+  put32(p, 0x37u | (uint32_t)rd << 7 | (hi & 0xfffffu) << 12);
+  put32(p + 4, rv_i(0x13, 0, rd, rd, lo));
+  return p + 8;
+}
+
 static int find_def(const rch_obj *o, const char *name, uint64_t *addr, lk *l) {
   size_t i;
   for (i = 0; i < o->nsyms; i++) {
@@ -127,6 +149,8 @@ int rch_exe_link_elf_pe(const rch_obj *o, int fmt, const char *entry, rch_buf *o
   uint8_t *tls_img = NULL;
   bool has_tls = false;
   int ok = 0;
+  const int arch = o->arch;
+  const bool np = arch != ARCH_X86_64;
   const char *entry_name = entry;
   bool want_main = false;
   uint64_t tmp;
@@ -212,7 +236,7 @@ int rch_exe_link_elf_pe(const rch_obj *o, int fmt, const char *entry, rch_buf *o
   for (i = 0; i < o->nrelocs; i++) {
     const obj_reloc *r = &o->relocs[i];
     if (l->cls[r->sec] < 0) continue;
-    if ((r->kind == RELOC_GOTPC32 || r->kind == RELOC_TLS_IE) && !l->got[r->sym]) { l->got[r->sym] = 1; got_n++; }
+    if ((r->kind == RELOC_GOTPC32 || r->kind == RELOC_TLS_IE || r->kind == RELOC_GOT_PAGE21 || r->kind == RELOC_TLSIE_PAGE21) && !l->got[r->sym]) { l->got[r->sym] = 1; got_n++; }
   }
 
   /* entry */
@@ -381,7 +405,9 @@ int rch_exe_link_elf_pe(const rch_obj *o, int fmt, const char *entry, rch_buf *o
     const obj_sym *s = &o->syms[i];
     if (l->symok[i]) continue;
     if (s->sec >= 0 && l->cls[s->sec] == -3) { /* thread-local: offset from the thread pointer */
-      l->symaddr[i] = (uint64_t)((int64_t)(tlsoff[s->sec] + s->value) - (int64_t)tls_tpoff);
+      if (arch == ARCH_AARCH64) l->symaddr[i] = al_up(16, tls_align) + tlsoff[s->sec] + s->value;   /* variant I: block follows the 16-byte TCB */
+      else if (arch == ARCH_RISCV64) l->symaddr[i] = tlsoff[s->sec] + s->value;                        /* tp points at the block */
+      else l->symaddr[i] = (uint64_t)((int64_t)(tlsoff[s->sec] + s->value) - (int64_t)tls_tpoff);
       l->symok[i] = 1;
     } else if (s->sec >= 0) {
       if (l->cls[s->sec] < 0) { l->symaddr[i] = s->value; l->symok[i] = 1; continue; }
@@ -408,7 +434,45 @@ int rch_exe_link_elf_pe(const rch_obj *o, int fmt, const char *entry, rch_buf *o
     uint8_t *p = stub;
     if (!find_def(o, entry_name, &main_a, l)) { fail(l, "entry symbol '%s' is not defined", entry_name); goto done; }
     if (!want_main) entry_addr = main_a;
-    else if (fmt == 0) {
+    else if (fmt == 0 && arch == ARCH_AARCH64) {
+      uint8_t *q = stub;
+      if (has_tls) {
+        q = a64_mov32(q, 0, (uint32_t)tls_img_addr); q = a64_mov32(q, 1, (uint32_t)tls_blk); q = a64_mov32(q, 2, (uint32_t)tls_filesz);
+        q = w32p(q, 0xb4000000u | 5u << 5 | 2u);   /* cbz x2, done */
+        q = w32p(q, 0x38401403u);                   /* ldrb w3, [x0], #1 */
+        q = w32p(q, 0x38001423u);                   /* strb w3, [x1], #1 */
+        q = w32p(q, 0xd1000442u);                   /* sub x2, x2, #1 */
+        q = w32p(q, 0x14000000u | ((uint32_t)-4 & 0x3ffffffu));
+        q = a64_mov32(q, 0, (uint32_t)(tls_blk - al_up(16, tls_align)));
+        q = w32p(q, 0xd51bd040u);                   /* msr tpidr_el0, x0 */
+      }
+      q = w32p(q, 0xf94003e0u);                     /* ldr x0, [sp] */
+      q = w32p(q, 0x910023e1u);                     /* add x1, sp, #8 */
+      q = w32p(q, 0x94000000u | ((uint32_t)(((int64_t)main_a - (int64_t)(sa + (uint64_t)(q - stub))) >> 2) & 0x3ffffffu)); /* bl main */
+      q = w32p(q, 0xd2800ba8u);                     /* mov x8, #93 */
+      q = w32p(q, 0xd4000001u);                     /* svc #0 */
+      entry_addr = sa;
+    } else if (fmt == 0 && arch == ARCH_RISCV64) {
+      uint8_t *q = stub;
+      if (has_tls) {
+        q = rv_li32(q, 10, (uint32_t)tls_img_addr); q = rv_li32(q, 11, (uint32_t)tls_blk); q = rv_li32(q, 12, (uint32_t)tls_filesz);
+        { uint32_t off = 28; /* beqz a2, +28 */
+          q = w32p(q, 0x63u | 12u << 15 | ((off >> 12) & 1u) << 31 | ((off >> 5) & 0x3fu) << 25 | ((off >> 1) & 0xfu) << 8 | ((off >> 11) & 1u) << 7); }
+        q = w32p(q, rv_i(0x03, 4, 13, 10, 0));      /* lbu a3, 0(a0) */
+        q = w32p(q, 0x23u | 11u << 15 | 13u << 20); /* sb a3, 0(a1) */
+        q = w32p(q, rv_i(0x13, 0, 10, 10, 1));
+        q = w32p(q, rv_i(0x13, 0, 11, 11, 1));
+        q = w32p(q, rv_i(0x13, 0, 12, 12, -1));
+        q = w32p(q, rv_j(0, -24));
+        q = rv_li32(q, 4, (uint32_t)tls_blk);       /* tp */
+      }
+      q = w32p(q, rv_i(0x03, 3, 10, 2, 0));         /* ld a0, 0(sp) */
+      q = w32p(q, rv_i(0x13, 0, 11, 2, 8));         /* addi a1, sp, 8 */
+      q = w32p(q, rv_j(1, (int64_t)main_a - (int64_t)(sa + (uint64_t)(q - stub)))); /* jal ra, main */
+      q = w32p(q, 0x05d00893u);                     /* li a7, 93 */
+      q = w32p(q, 0x00000073u);                     /* ecall */
+      entry_addr = sa;
+    } else if (fmt == 0) {
       /* xor ebp,ebp; mov rdi,[rsp]; lea rsi,[rsp+8]; call main; mov edi,eax; mov eax,60; syscall */
       static const uint8_t pre[] = {0x31, 0xed, 0x48, 0x8b, 0x3c, 0x24, 0x48, 0x8d, 0x74, 0x24, 0x08};
       if (has_tls) {
@@ -445,7 +509,13 @@ int rch_exe_link_elf_pe(const rch_obj *o, int fmt, const char *entry, rch_buf *o
   {
     uint8_t *rw = stub + STUBSZ + nimp * 8 + 16, *re = rw + 96;
     uint64_t rwa = l->base + text_stub_off + STUBSZ + nimp * 8 + 16;
-    if (fmt == 0) {
+    if (fmt == 0 && arch == ARCH_AARCH64) {
+      put32(rw, 0xd2800808u); put32(rw + 4, 0xd4000001u); put32(rw + 8, 0xd65f03c0u);   /* mov x8,#64; svc; ret */
+      put32(re, 0xd2800ba8u); put32(re + 4, 0xd4000001u);                                /* mov x8,#93; svc */
+    } else if (fmt == 0 && arch == ARCH_RISCV64) {
+      put32(rw, 0x04000893u); put32(rw + 4, 0x00000073u); put32(rw + 8, 0x00008067u);   /* li a7,64; ecall; ret */
+      put32(re, 0x05d00893u); put32(re + 4, 0x00000073u);                                /* li a7,93; ecall */
+    } else if (fmt == 0) {
       static const uint8_t w[] = {0xb8, 1, 0, 0, 0, 0x0f, 0x05, 0xc3};   /* mov eax,1; syscall; ret */
       static const uint8_t x[] = {0xb8, 60, 0, 0, 0, 0x0f, 0x05};        /* mov eax,60; syscall */
       memcpy(rw, w, sizeof w); memcpy(re, x, sizeof x);
@@ -496,6 +566,71 @@ int rch_exe_link_elf_pe(const rch_obj *o, int fmt, const char *entry, rch_buf *o
     p = l->img[r->sec] + r->off;
     P = l->addr[r->sec] + r->off;
     S = l->symaddr[r->sym];
+    if (np) {
+      uint32_t w;
+      uint64_t T = S + (uint64_t)r->addend, G = l->got[r->sym];
+      bool hi_got = r->kind == RELOC_GOT_PAGE21 || r->kind == RELOC_TLSIE_PAGE21;
+      switch (r->kind) {
+        case RELOC_ABS64: put64(p, T); continue;
+        case RELOC_ABS32: if ((int64_t)T < 0 || (int64_t)T > 0xffffffffll) { fail(l, "32-bit absolute relocation out of range", NULL); goto done; } put32(p, (uint32_t)T); continue;
+        case RELOC_PC32: put32(p, (uint32_t)(int32_t)(int64_t)(T - P)); continue;
+        default: break;
+      }
+      memcpy(&w, p, 4);
+      if (arch == ARCH_AARCH64) {
+        int64_t d;
+        switch (r->kind) {
+          case RELOC_CALL:
+            d = (int64_t)(T - P);
+            if (d < -(1ll << 27) || d >= (1ll << 27)) { fail(l, "call target out of range", NULL); goto done; }
+            w |= ((uint32_t)(d >> 2)) & 0x3ffffffu; break;
+          case RELOC_PAGE21: case RELOC_GOT_PAGE21: case RELOC_TLSIE_PAGE21: {
+            uint64_t A = hi_got ? G : T;
+            d = (int64_t)(A >> 12) - (int64_t)(P >> 12);
+            w |= ((uint32_t)d & 3u) << 29 | (((uint32_t)(d >> 2)) & 0x7ffffu) << 5; break;
+          }
+          case RELOC_PAGEOFF12: w |= (uint32_t)(T & 0xfffu) << 10; break;
+          case RELOC_GOT_LO12: case RELOC_TLSIE_LO12: w |= (uint32_t)((G & 0xfffu) >> 3) << 10; break;
+          default: fail(l, "unsupported relocation kind in an executable", NULL); goto done;
+        }
+        put32(p, w);
+        continue;
+      }
+      /* RISC-V */
+      switch (r->kind) {
+        case RELOC_CALL: {
+          uint32_t w2;
+          int64_t d = (int64_t)(T - P);
+          uint32_t hi = (uint32_t)((d + 0x800) >> 12) & 0xfffffu, lo = (uint32_t)d & 0xfffu;
+          if (r->off + 8 > o->secs[r->sec].data.len) { fail(l, "relocation outside its section", NULL); goto done; }
+          memcpy(&w2, p + 4, 4);
+          put32(p, (w & 0xfffu) | hi << 12);
+          put32(p + 4, (w2 & 0xfffffu) | lo << 20);
+          continue;
+        }
+        case RELOC_PAGE21: case RELOC_GOT_PAGE21: case RELOC_TLSIE_PAGE21: {
+          int64_t d = (int64_t)((hi_got ? G : T) - P);
+          put32(p, (w & 0xfffu) | (((uint32_t)((d + 0x800) >> 12)) & 0xfffffu) << 12);
+          continue;
+        }
+        case RELOC_PAGEOFF12: case RELOC_GOT_LO12: case RELOC_TLSIE_LO12: {
+          /* the symbol is a label at the matching auipc: find that auipc's relocation */
+          size_t z;
+          const obj_reloc *h = NULL;
+          uint64_t Ph = P, Th;
+          for (z = 0; z < o->nrelocs; z++) {
+            const obj_reloc *q = &o->relocs[z];
+            if (q->sec == r->sec && q->off == o->syms[r->sym].value && (q->kind == RELOC_PAGE21 || q->kind == RELOC_GOT_PAGE21 || q->kind == RELOC_TLSIE_PAGE21)) { h = q; break; }
+          }
+          if (!h || !l->symok[h->sym]) { fail(l, "low-part relocation without its high part", NULL); goto done; }
+          Ph = l->addr[h->sec] + h->off;
+          Th = h->kind == RELOC_PAGE21 ? l->symaddr[h->sym] + (uint64_t)h->addend : l->got[h->sym];
+          put32(p, (w & 0xfffffu) | (uint32_t)((Th - Ph) & 0xfffu) << 20);
+          continue;
+        }
+        default: fail(l, "unsupported relocation kind in an executable", NULL); goto done;
+      }
+    }
     switch (r->kind) {
       case RELOC_PC32: case RELOC_CALL: v = (int64_t)(S + (uint64_t)r->addend - P); break;
       case RELOC_GOTPC32: case RELOC_TLS_IE: v = (int64_t)(l->got[r->sym] + (uint64_t)r->addend - P); break;
@@ -555,7 +690,8 @@ int rch_exe_link_elf_pe(const rch_obj *o, int fmt, const char *entry, rch_buf *o
           uint8_t *h = out->data;
           memset(h, 0, 64 + 56 * (size_t)(nseg + 2));
           h[0] = 0x7f; h[1] = 'E'; h[2] = 'L'; h[3] = 'F'; h[4] = 2; h[5] = 1; h[6] = 1;
-          put16(h + 16, 2); put16(h + 18, 62); put32(h + 20, 1);
+          put16(h + 16, 2); put16(h + 18, arch == ARCH_AARCH64 ? 183 : arch == ARCH_RISCV64 ? 243 : 62); put32(h + 20, 1);
+          if (arch == ARCH_RISCV64) put32(h + 48, 4);
           put64(h + 24, entry_addr); put64(h + 32, 64); put64(h + 40, 0);
           put16(h + 52, 64); put16(h + 54, 56); put16(h + 56, (uint32_t)(nseg + 1 + (has_tls ? 1 : 0))); put16(h + 58, 64);
           for (z = 0; (int)z < nseg; z++) {

@@ -61,6 +61,7 @@ check: build/raicho
 	sh tests/jit.sh
 	sh tests/coff.sh
 	sh tests/exe.sh
+	sh tests/exe_cross.sh
 	sh samples/run.sh
 	sh tests/os.sh
 
