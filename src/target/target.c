@@ -5,6 +5,7 @@
 struct rch_target { const char *name; int arch, os; };
 
 static rch_target t_x86_64_linux = {"x86_64-linux", ARCH_X86_64, OS_LINUX};
+static rch_target t_aarch64_linux = {"aarch64-linux", ARCH_AARCH64, OS_LINUX};
 static rch_target t_x86_64_windows = {"x86_64-windows", ARCH_X86_64, OS_WINDOWS};
 
 rch_target *rch_v1_target_get(const char *name) {
@@ -13,6 +14,8 @@ rch_target *rch_v1_target_get(const char *name) {
     return &t_x86_64_linux;
   if (!strcmp(name, "x86_64-windows") || !strcmp(name, "x86_64-pc-windows-msvc") || !strcmp(name, "x86_64-w64-mingw32"))
     return &t_x86_64_windows;
+  if (!strcmp(name, "aarch64-linux") || !strcmp(name, "aarch64-unknown-linux-gnu") || !strcmp(name, "aarch64") || !strcmp(name, "arm64-linux"))
+    return &t_aarch64_linux;
   return NULL;
 }
 
@@ -52,6 +55,7 @@ rch_status rch_v1_compile_ex(rch_module *m, const rch_target *t, const rch_pipel
   dl = rch_diag_new(m->host);
   switch (t->arch) {
     case ARCH_X86_64: st = rch_x86_64_emit(w, t->os, options, out, dl); break;
+    case ARCH_AARCH64: st = rch_aarch64_emit(w, t->os, options, out, dl); break;
     default: st = RCH_ERR_TARGET; break;
   }
   if (rch_v1_diag_errors(dl) == 0 || st == RCH_OK) rch_v1_diag_free(dl); else merge_diags(diags, dl);

@@ -57,6 +57,10 @@ static uint32_t reloc_type(const rch_obj *o, obj_reloc_kind k, bool *ok) {
       case RELOC_ABS32: return 258;
       case RELOC_PAGE21: return 275;
       case RELOC_PAGEOFF12: return 277;
+      case RELOC_GOT_PAGE21: return 311;
+      case RELOC_GOT_LO12: return 312;
+      case RELOC_TLSIE_PAGE21: return 541;
+      case RELOC_TLSIE_LO12: return 542;
       default: break;
     }
   }

@@ -41,7 +41,8 @@ Input format (text or binary) is detected from the file contents.
 | COFF/AMD64 object writer, `x86_64-windows` target (Win64 ABI, `.pdata`/`.xdata` unwind data, DWARF line table with SECREL32) | done; objects are checked with llvm-objdump/llvm-readobj and linked with lld-link, but never executed on Windows |
 | Executable images: `raicho exe -F elf\|pe\|mz` (modules are merged with the module linker, then one object is linked: ELF64 static ET_EXEC, PE32+ console with kernel32 / `lib.dll!name` imports and `.pdata`, DOS MZ) | ELF runs natively; PE runs under Wine 9 (all samples, exit codes, kernel32 imports; `tests/os.sh`); MZ runs under DOSBox but is only a 16-bit stub that prints a message and exits with status 1 (real mode cannot run 64-bit code). Not tested on real Windows or DOS |
 | Built-in runtime helpers `rt_write` / `rt_exit` for executables (Linux syscalls, kernel32 on Windows) | done; see `samples/` |
-| Windows/macOS hosts, AArch64 backend | not implemented |
+| AArch64 backend (`aarch64-linux`, ELF objects) | implemented: simple slot-based selector, no register allocation; verified under qemu-aarch64 |
+| Windows/macOS hosts | not implemented |
 | RSL / BURS instruction selection generator, linear-scan register allocation | not implemented (only the simple assignment below) |
 | Module linker (`raicho link`) | done |
 | DWARF 5 line table, compile unit and function DIEs (ELF) | done; variables and types are not described |
@@ -78,6 +79,8 @@ linear-scan allocator is the main missing piece.
 * `tests/native.sh` - about 30k generated vectors (all integer widths, floats, conversions,
   memory, globals, calls, switch, atomics) compiled natively and compared against the
   interpreter. Set `PRESETS` to choose optimisation presets.
+* `tests/native_a64.sh` - the same vectors compiled for `aarch64-linux`, linked with
+  `aarch64-linux-gnu-gcc` and run under `qemu-aarch64` (skipped when those are missing).
 * `tests/interop.sh` - links generated objects with GNU ld and lld (PIE and non-PIE) against C,
   checks floating-point and many-argument calling conventions, and unwinds through generated frames.
 * `tests/jit.sh` - JIT results against the interpreter.
