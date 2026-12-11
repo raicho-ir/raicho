@@ -56,6 +56,7 @@ check: build/raicho
 	sh tests/run.sh
 	sh tests/native.sh
 	sh tests/native_a64.sh
+	sh tests/native_rv64.sh
 	sh tests/interop.sh
 	sh tests/jit.sh
 	sh tests/coff.sh

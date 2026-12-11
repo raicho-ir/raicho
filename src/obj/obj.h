@@ -72,6 +72,7 @@ struct rch_obj {
 
 #define ARCH_X86_64 0
 #define ARCH_AARCH64 1
+#define ARCH_RISCV64 2
 #define OS_LINUX 0
 #define OS_WINDOWS 1
 

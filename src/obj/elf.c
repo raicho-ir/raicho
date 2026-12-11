@@ -49,6 +49,18 @@ static uint32_t reloc_type(const rch_obj *o, obj_reloc_kind k, bool *ok) {
       case RELOC_TLS_LE: return 23;
       default: break;
     }
+  } else if (o->arch == ARCH_RISCV64) {
+    switch (k) {
+      case RELOC_PC32: return 57;   /* R_RISCV_32_PCREL */
+      case RELOC_CALL: return 19;   /* R_RISCV_CALL_PLT */
+      case RELOC_ABS64: return 2;
+      case RELOC_ABS32: return 1;
+      case RELOC_PAGE21: return 23; /* PCREL_HI20 */
+      case RELOC_PAGEOFF12: case RELOC_GOT_LO12: case RELOC_TLSIE_LO12: return 24; /* PCREL_LO12_I */
+      case RELOC_GOT_PAGE21: return 20;
+      case RELOC_TLSIE_PAGE21: return 21;
+      default: break;
+    }
   } else {
     switch (k) {
       case RELOC_PC32: return 261;
@@ -236,13 +248,13 @@ bool rch_elf_write(const rch_obj *o, rch_buf *out) {
     rch_buf_u8(out, 2); rch_buf_u8(out, 1); rch_buf_u8(out, 1); rch_buf_u8(out, 0);
     rch_buf_zero(out, 8);
     rch_buf_u16(out, 1);                                /* ET_REL */
-    rch_buf_u16(out, o->arch == ARCH_X86_64 ? 62 : 183); /* EM_X86_64 / EM_AARCH64 */
+    rch_buf_u16(out, o->arch == ARCH_X86_64 ? 62 : o->arch == ARCH_RISCV64 ? 243 : 183); /* EM_X86_64 / EM_RISCV / EM_AARCH64 */
     rch_buf_u32(out, 1);
     rch_buf_u64(out, 0); rch_buf_u64(out, 0);
     {
       uint64_t shoff = (off + 7) & ~(uint64_t)7;
       rch_buf_u64(out, shoff);
-      rch_buf_u32(out, 0);
+      rch_buf_u32(out, o->arch == ARCH_RISCV64 ? 4u : 0u); /* EF_RISCV_FLOAT_ABI_DOUBLE */
       rch_buf_u16(out, 64); rch_buf_u16(out, 0); rch_buf_u16(out, 0);
       rch_buf_u16(out, 64); rch_buf_u16(out, (uint32_t)nsh); rch_buf_u16(out, (uint32_t)shstr_idx);
       for (i = 0; i < ns; i++) {
