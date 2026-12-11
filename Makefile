@@ -1,4 +1,5 @@
 # Raicho build. The library needs nothing but a C11 compiler:  cc src/*/*.c ...
+B       ?= build
 CC      ?= cc
 AR      ?= ar
 CFLAGS  ?= -O2
@@ -8,8 +9,14 @@ CSTD    := -std=c11
 INC     := -Iinclude -Isrc
 ALL_CFLAGS = $(CSTD) $(WARN) $(INC) $(CFLAGS)
 
+# HOST=windows selects the Win32 host (e.g. with CC=x86_64-w64-mingw32-gcc); by default it follows uname.
 UNAME_S := $(shell uname -s 2>/dev/null || echo Windows)
-ifeq ($(UNAME_S),Linux)
+ifeq ($(HOST),windows)
+HOSTSRC := host/windows.c
+B := build-win
+LDLIBS  := -lm
+EXE := .exe
+else ifeq ($(UNAME_S),Linux)
 HOSTSRC := host/linux.c
 else ifeq ($(UNAME_S),Darwin)
 HOSTSRC := host/macos.c
@@ -20,33 +27,33 @@ endif
 LIBSRC  := $(wildcard src/core/*.c src/ir/*.c src/verify/*.c src/opt/*.c \
              src/isel/*.c src/ra/*.c src/target/*.c src/target/*/*.c \
              src/obj/*.c src/jit/*.c src/interp/*.c) $(HOSTSRC)
-LIBOBJ  := $(patsubst %.c,build/%.o,$(LIBSRC))
+LIBOBJ  := $(patsubst %.c,$(B)/%.o,$(LIBSRC))
 DEPS    := $(LIBOBJ:.o=.d)
 
 TOOLSRC := tools/raicho.c tools/rch_link.c
-TOOLOBJ := $(patsubst %.c,build/%.o,$(TOOLSRC))
+TOOLOBJ := $(patsubst %.c,$(B)/%.o,$(TOOLSRC))
 
 .PHONY: all clean check gen aliases
-all: build/raicho
+all: $(B)/raicho$(EXE)
 
-build/%.o: %.c
+$(B)/%.o: %.c
 	@mkdir -p $(dir $@)
 	$(CC) $(ALL_CFLAGS) -MMD -MP -c $< -o $@
 
-build/libraicho.a: $(LIBOBJ)
+$(B)/libraicho.a: $(LIBOBJ)
 	@rm -f $@
 	$(AR) rcs $@ $^
 
-build/raicho: $(TOOLOBJ) build/libraicho.a
-	$(CC) $(ALL_CFLAGS) $(TOOLOBJ) build/libraicho.a -o $@ $(LDLIBS)
+$(B)/raicho$(EXE): $(TOOLOBJ) $(B)/libraicho.a
+	$(CC) $(ALL_CFLAGS) $(TOOLOBJ) $(B)/libraicho.a -o $@ $(LDLIBS)
 
 # rchgen turns the .rsl target descriptions into checked-in C tables.
 # Only needed when a rule file changes.
-build/rchgen: tools/rchgen.c
-	@mkdir -p build
+$(B)/rchgen: tools/rchgen.c
+	@mkdir -p $(B)
 	$(CC) $(ALL_CFLAGS) tools/rchgen.c -o $@
 
-gen: build/rchgen
+gen: $(B)/rchgen
 	sh tools/gen_targets.sh
 
 aliases:
@@ -62,6 +69,7 @@ check: build/raicho
 	sh tests/coff.sh
 	sh tests/exe.sh
 	sh tests/exe_cross.sh
+	sh tests/host_win.sh
 	sh samples/run.sh
 	sh tests/os.sh
 

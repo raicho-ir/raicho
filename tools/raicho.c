@@ -9,6 +9,11 @@
  *   raicho exe    in -t TARGET [-F elf|pe|mz] [-e ENTRY] -o out
  * Input format is detected from the file contents (magic "RCHO"). */
 #include <stdio.h>
+#ifdef _WIN32
+#define RCH_HOST_TARGET "x86_64-windows"
+#else
+#define RCH_HOST_TARGET "x86_64-linux"
+#endif
 #include <stdlib.h>
 #include <string.h>
 #include <sys/stat.h>
@@ -103,7 +108,7 @@ static int emit_module(rch_module *m, const char *out, int binary) {
 }
 
 int main(int argc, char **argv) {
-  const char *cmd, *in = NULL, *out = NULL, *preset = "FULL", *func = NULL, *target = "x86_64-linux", *fmt = NULL, *entry = NULL;
+  const char *cmd, *in = NULL, *out = NULL, *preset = "FULL", *func = NULL, *target = RCH_HOST_TARGET, *fmt = NULL, *entry = NULL;
   uint64_t fuel = 0, args[64];
   size_t nargs = 0;
   int strict = 0, i, rc = 0;

@@ -83,7 +83,7 @@ rch_status rch_v1_jit_add(rch_jit *j, rch_module *m) {
   /* layout: executable sections first (+ one stub per symbol), then the rest */
   for (i = 0; i < o->nsecs; i++) {
     obj_sec *s = &o->secs[i];
-    if (!(s->flags & SECF_ALLOC) || s->kind == SEC_EHFRAME) continue;
+    if (!(s->flags & SECF_ALLOC) || (s->kind == SEC_EHFRAME || s->kind == SEC_PDATA || s->kind == SEC_XDATA || s->kind == SEC_DRECTVE)) continue;
     if (s->flags & SECF_EXEC) {
       textsz = (textsz + s->align - 1) / s->align * s->align;
       secoff[i] = textsz;
@@ -96,7 +96,7 @@ rch_status rch_v1_jit_add(rch_jit *j, rch_module *m) {
   for (i = 0; i < o->nsecs; i++) {
     obj_sec *s = &o->secs[i];
     size_t sz;
-    if (!(s->flags & SECF_ALLOC) || s->kind == SEC_EHFRAME || (s->flags & SECF_EXEC)) continue;
+    if (!(s->flags & SECF_ALLOC) || (s->kind == SEC_EHFRAME || s->kind == SEC_PDATA || s->kind == SEC_XDATA || s->kind == SEC_DRECTVE) || (s->flags & SECF_EXEC)) continue;
     datasz = (datasz + s->align - 1) / s->align * s->align;
     secoff[i] = textsz + datasz;
     sz = s->kind == SEC_BSS ? (size_t)s->bss_size : s->data.len;
@@ -113,7 +113,7 @@ rch_status rch_v1_jit_add(rch_jit *j, rch_module *m) {
 
   for (i = 0; i < o->nsecs; i++) {
     obj_sec *s = &o->secs[i];
-    if (!(s->flags & SECF_ALLOC) || s->kind == SEC_EHFRAME || s->kind == SEC_BSS) continue;
+    if (!(s->flags & SECF_ALLOC) || (s->kind == SEC_EHFRAME || s->kind == SEC_PDATA || s->kind == SEC_XDATA || s->kind == SEC_DRECTVE) || s->kind == SEC_BSS) continue;
     if (s->data.len) memcpy(base + secoff[i], s->data.data, s->data.len);
   }
   for (i = 0; i < nsym; i++) {
@@ -135,7 +135,7 @@ rch_status rch_v1_jit_add(rch_jit *j, rch_module *m) {
     obj_sec *s = &o->secs[r->sec];
     uint8_t *P;
     int64_t v;
-    if (!(s->flags & SECF_ALLOC) || s->kind == SEC_EHFRAME) continue;
+    if (!(s->flags & SECF_ALLOC) || (s->kind == SEC_EHFRAME || s->kind == SEC_PDATA || s->kind == SEC_XDATA || s->kind == SEC_DRECTVE)) continue;
     P = base + secoff[r->sec] + r->off;
     switch (r->kind) {
       case RELOC_PC32: case RELOC_CALL: {
