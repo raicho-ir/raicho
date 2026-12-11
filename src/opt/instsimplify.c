@@ -184,7 +184,21 @@ static int simplify(sctx *s, rch_ins *in, uint32_t *rv, rch_block *b, uint32_t *
   }
   switch (oi->cls) {
     case CL_UN:
-      if (s->isc[a]) { to_iconst(s, in, t, in->op == RCH_OP_NEG ? (0 - s->cv[a]) & m : (~s->cv[a]) & m); return 1; }
+      if (s->isc[a]) {
+        uint64_t x = s->cv[a] & m, r;
+        unsigned bits = rch_type_bits(t);
+        switch (in->op) {
+          case RCH_OP_NEG: r = (0 - x) & m; break;
+          case RCH_OP_NOT: r = ~x & m; break;
+          case RCH_OP_CTPOP: r = (uint64_t)__builtin_popcountll(x); break;
+          case RCH_OP_CLZ: r = x ? (uint64_t)__builtin_clzll(x) - (64 - bits) : bits; break;
+          case RCH_OP_CTZ: r = x ? (uint64_t)__builtin_ctzll(x) : bits; break;
+          case RCH_OP_BSWAP: r = bits == 8 ? x : __builtin_bswap64(x) >> (64 - bits); break;
+          default: return 0;
+        }
+        to_iconst(s, in, t, r);
+        return 1;
+      }
       return 0;
     case CL_CONV:
       if (!s->isc[a]) return 0;

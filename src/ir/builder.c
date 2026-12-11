@@ -108,6 +108,11 @@ void rch_v1_memcpy(rch_builder *b, rch_val dst, rch_val src, rch_val len) {
   i.a = dst; i.b = src; i.c = len;
   emit(b, &i);
 }
+void rch_v1_memmove(rch_builder *b, rch_val dst, rch_val src, rch_val len) {
+  rch_ins i = blank(RCH_OP_MEMMOVE, 0);
+  i.a = dst; i.b = src; i.c = len;
+  emit(b, &i);
+}
 void rch_v1_memset(rch_builder *b, rch_val dst, rch_val byte, rch_val len) {
   rch_ins i = blank(RCH_OP_MEMSET, 0);
   i.a = dst; i.b = byte; i.c = len;

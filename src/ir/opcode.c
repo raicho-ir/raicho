@@ -21,6 +21,10 @@ static const rch_opinfo table[] = {
     OP(0x000c, "ashr", CL_BIN, VA | VB, T),
     OP(0x000d, "neg", CL_UN, VA, T),
     OP(0x000e, "not", CL_UN, VA, T),
+    OP(0x000f, "ctpop", CL_UN, VA, T),
+    OP(0x0010, "clz", CL_UN, VA, T),
+    OP(0x0011, "ctz", CL_UN, VA, T),
+    OP(0x0012, "bswap", CL_UN, VA, T),
     /* 5.2 comparison */
     OP(0x0100, "eq", CL_CMP, VA | VB, T | OPF_COMM),
     OP(0x0101, "ne", CL_CMP, VA | VB, T | OPF_COMM),
@@ -38,6 +42,12 @@ static const rch_opinfo table[] = {
     OP(0x0206, "fcmp.lt", CL_FCMP, VA | VB, T),
     OP(0x0207, "fcmp.le", CL_FCMP, VA | VB, T),
     OP(0x0208, "fcmp.uno", CL_FCMP, VA | VB, T | OPF_COMM),
+    OP(0x0209, "fsqrt", CL_FUN, VA, T),
+    OP(0x020a, "fabs", CL_FUN, VA, T),
+    OP(0x020b, "ffloor", CL_FUN, VA, T),
+    OP(0x020c, "fceil", CL_FUN, VA, T),
+    OP(0x020d, "ftrunc", CL_FUN, VA, T),
+    OP(0x020e, "fnearest", CL_FUN, VA, T),
     /* 5.4 conversion */
     OP(0x0300, "zext", CL_CONV, VA, T),
     OP(0x0301, "sext", CL_CONV, VA, T),
@@ -59,6 +69,7 @@ static const rch_opinfo table[] = {
     OP(0x0404, "memcpy", CL_MEMCPY, VA | VB | VC, OPF_MEMR | OPF_MEMW | OPF_SIDEFX),
     OP(0x0405, "memset", CL_MEMSET, VA | VB | VC, OPF_MEMW | OPF_SIDEFX),
     OP(0x0406, "ptradd", CL_PTRADD, VA | VB, 0),
+    OP(0x0407, "memmove", CL_MEMCPY, VA | VB | VC, OPF_MEMR | OPF_MEMW | OPF_SIDEFX),
     /* 5.6 control */
     OP(0x0500, "br", CL_BR, 0, OPF_TERM | OPF_SIDEFX),
     OP(0x0501, "brif", CL_BRIF, VA, OPF_TERM | OPF_SIDEFX),

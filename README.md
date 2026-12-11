@@ -51,6 +51,14 @@ Input format (text or binary) is detected from the file contents.
 | Thread-local globals (Linux, initial-exec model for every `tls=` setting; no Windows TLS; JIT rejects them) | done |
 | Stack slot alignment above 16 | rejected with a diagnostic |
 
+### Instruction set additions
+
+Beyond the base set: `memmove` (overlap-safe, unlike `memcpy`), `ctpop` / `clz` / `ctz` / `bswap` on any integer width
+(`clz` and `ctz` of 0 give the bit width), and the floating-point `fsqrt` / `fabs` / `ffloor` / `fceil` / `ftrunc` /
+`fnearest` (round half to even). Every result NaN is the canonical NaN except `fabs`, which only clears the sign bit.
+The x86-64 backend uses `popcnt` and `roundss/sd` (so it needs an x86-64-v2 CPU: SSE4.2 and POPCNT, 2009 or newer).
+The library now links `-lm` (the interpreter uses libm for sqrt and rounding).
+
 ### Backend design
 
 Each IR value owns an 8-byte stack slot. An instruction loads its operands into

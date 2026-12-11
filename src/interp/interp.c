@@ -1,5 +1,6 @@
 /* interp.c - reference interpreter (spec section 16.1): the semantic oracle.
  * Deliberately naive.  Shares only the parser and verifier with the optimizer. */
+#include <math.h>
 #include "../internal.h"
 
 #define FUNC_TAG ((uint64_t)1 << 62)
@@ -262,6 +263,10 @@ static bool exec_function(rch_interp *it, const rch_func *f, const uint64_t *arg
         case RCH_OP_ASHR: r = (uint64_t)(rch_sext_bits(A, bits) >> (B & (bits - 1))); break;
         case RCH_OP_NEG: r = 0 - A; break;
         case RCH_OP_NOT: r = ~A; break;
+        case RCH_OP_CTPOP: r = (uint64_t)__builtin_popcountll(A); break;
+        case RCH_OP_CLZ: r = A ? (uint64_t)__builtin_clzll(A) - (64 - bits) : bits; break;
+        case RCH_OP_CTZ: r = A ? (uint64_t)__builtin_ctzll(A) : bits; break;
+        case RCH_OP_BSWAP: r = bits == 8 ? A : __builtin_bswap64(A) >> (64 - bits); break;
         case RCH_OP_EQ: r = A == B; mask = 1; break;
         case RCH_OP_NE: r = A != B; mask = 1; break;
         case RCH_OP_ULT: r = A < B; mask = 1; break;
@@ -276,6 +281,20 @@ static bool exec_function(rch_interp *it, const rch_func *f, const uint64_t *arg
           } else {
             volatile double x = f64of(A), y = f64of(B), z;
             switch (in->op) { case RCH_OP_FADD: z = x + y; break; case RCH_OP_FSUB: z = x - y; break; case RCH_OP_FMUL: z = x * y; break; default: z = x / y; }
+            r = canon(t, bits64(z));
+          }
+          break;
+        case RCH_OP_FABS: r = A & ~(t == RCH_F32 ? 0x80000000u : 0x8000000000000000ull); break;
+        case RCH_OP_FSQRT: case RCH_OP_FFLOOR: case RCH_OP_FCEIL: case RCH_OP_FTRUNC: case RCH_OP_FNEAREST:
+          if (t == RCH_F32) {
+            volatile float x = f32of(A), z;
+            switch (in->op) { case RCH_OP_FSQRT: z = sqrtf(x); break; case RCH_OP_FFLOOR: z = floorf(x); break; case RCH_OP_FCEIL: z = ceilf(x); break;
+                              case RCH_OP_FTRUNC: z = truncf(x); break; default: z = nearbyintf(x); }
+            r = canon(t, bits32(z));
+          } else {
+            volatile double x = f64of(A), z;
+            switch (in->op) { case RCH_OP_FSQRT: z = sqrt(x); break; case RCH_OP_FFLOOR: z = floor(x); break; case RCH_OP_FCEIL: z = ceil(x); break;
+                              case RCH_OP_FTRUNC: z = trunc(x); break; default: z = nearbyint(x); }
             r = canon(t, bits64(z));
           }
           break;
@@ -319,7 +338,7 @@ static bool exec_function(rch_interp *it, const rch_func *f, const uint64_t *arg
         }
         case RCH_OP_SLOTADDR: r = (uint64_t)slotid[in->a] << 32; mask = ~(uint64_t)0; break;
         case RCH_OP_GLOBALADDR: r = sym_ptr(it, in->a); mask = ~(uint64_t)0; break;
-        case RCH_OP_MEMCPY: {
+        case RCH_OP_MEMCPY: case RCH_OP_MEMMOVE: {
           uint8_t *d, *s;
           if (C > 0xffffffffu) { set_ub(it, "memcpy length too large"); ok = false; goto done; }
           s = access(it, B, C, false, true);

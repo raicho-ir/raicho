@@ -530,6 +530,105 @@ static bool lower_ins(em *e, const rch_ins *in, uint32_t bi) {
     }
     case RCH_OP_NEG: ld(e, T0, in->a, EXT_Z); alu(e, 0, 0x20, T0, ZERO, T0); st(e, in->res, T0); return true;
     case RCH_OP_NOT: ld(e, T0, in->a, EXT_Z); w32(e, it(0x13, 4, T0, T0, -1)); st(e, in->res, T0); return true;
+    case RCH_OP_CTPOP:
+      ld(e, T0, in->a, EXT_Z);
+      w32(e, it(0x13, 5, T1, T0, 1));                                 /* x -= (x >> 1) & 0x55.. */
+      li(e, T2, 0x5555555555555555ull); alu(e, 7, 0, T1, T1, T2); alu(e, 0, 0x20, T0, T0, T1);
+      li(e, T2, 0x3333333333333333ull);                               /* x = (x & 0x33..) + ((x >> 2) & 0x33..) */
+      alu(e, 7, 0, T1, T0, T2); w32(e, it(0x13, 5, T0, T0, 2)); alu(e, 7, 0, T0, T0, T2); alu(e, 0, 0, T0, T0, T1);
+      w32(e, it(0x13, 5, T1, T0, 4)); alu(e, 0, 0, T0, T0, T1);       /* x = (x + (x >> 4)) & 0x0f.. */
+      li(e, T2, 0x0f0f0f0f0f0f0f0full); alu(e, 7, 0, T0, T0, T2);
+      li(e, T2, 0x0101010101010101ull); alu(e, 0, 1, T0, T0, T2);     /* * 0x0101.. >> 56 */
+      w32(e, it(0x13, 5, T0, T0, 56));
+      st(e, in->res, T0);
+      return true;
+    case RCH_OP_CLZ: case RCH_OP_CTZ: {
+      size_t pz, top, pd;
+      bool lz = in->op == RCH_OP_CLZ;
+      ld(e, T0, in->a, EXT_Z);
+      li(e, T1, bits);
+      pz = brA(e, BEQ, T0, ZERO);                                     /* zero input: result = bits */
+      li(e, T1, 0);
+      li(e, T2, lz ? (uint64_t)1 << (bits - 1) : 1);
+      top = e->code->len;
+      alu(e, 7, 0, T3, T0, T2);
+      pd = brA(e, BNE, T3, ZERO);
+      if (lz) w32(e, it(0x13, 5, T2, T2, 1)); else w32(e, it(0x13, 1, T2, T2, 1));
+      w32(e, it(0x13, 0, T1, T1, 1));
+      w32(e, encJ((int64_t)top - (int64_t)e->code->len));
+      hereB(e, pz); hereB(e, pd);
+      st(e, in->res, T1);
+      return true;
+    }
+    case RCH_OP_BSWAP: {
+      unsigned nbytes = bits / 8, i;
+      ld(e, T0, in->a, EXT_Z);
+      if (nbytes == 1) { st(e, in->res, T0); return true; }
+      li(e, T1, 0);
+      for (i = 0; i < nbytes; i++) {
+        if (i) w32(e, it(0x13, 5, T2, T0, (int32_t)(8 * i))); else mv(e, T2, T0);
+        w32(e, it(0x13, 7, T2, T2, 255));
+        if (nbytes - 1 - i) w32(e, it(0x13, 1, T2, T2, (int32_t)(8 * (nbytes - 1 - i))));
+        alu(e, 6, 0, T1, T1, T2);
+      }
+      st(e, in->res, T1);
+      return true;
+    }
+    case RCH_OP_FSQRT:
+      ldf(e, 0, in->a);
+      w32(e, rt(0x53, 0, fop(t == RCH_F64, 0x2c), 0, 0, 0));          /* fsqrt: returns the canonical NaN */
+      stf(e, in->res, 0);
+      return true;
+    case RCH_OP_FFLOOR: case RCH_OP_FCEIL: case RCH_OP_FTRUNC: case RCH_OP_FNEAREST: {
+      bool dbl = t == RCH_F64;
+      uint32_t rm = in->op == RCH_OP_FFLOOR ? 2 : in->op == RCH_OP_FCEIL ? 3 : in->op == RCH_OP_FTRUNC ? 1 : 0;
+      size_t ps, pn;
+      ldf(e, 0, in->a);
+      w32(e, rt(0x53, 2, fop(dbl, 0x10), 1, 0, 0));                   /* fsgnjx f1, f0, f0 = |x| */
+      li(e, T0, dbl ? 0x4330000000000000ull : 0x4b000000ull);          /* 2^52 / 2^23 */
+      w32(e, rt(0x53, 0, dbl ? 0x79 : 0x78, 2, T0, 0));              /* fmv.{d,w}.x f2, t0 */
+      w32(e, rt(0x53, 1, fop(dbl, 0x50), T1, 1, 2));                  /* flt t1, |x|, 2^52 */
+      ps = brA(e, BEQ, T1, ZERO);                                     /* big or NaN: already integral */
+      w32(e, rt(0x53, rm, fop(dbl, 0x60), T0, 0, 2));                 /* fcvt.l.{s,d} t0, f0, rm */
+      w32(e, rt(0x53, 0, fop(dbl, 0x68), 1, T0, 2));                  /* fcvt.{s,d}.l f1, t0 */
+      w32(e, rt(0x53, 0, fop(dbl, 0x10), 0, 1, 0));                   /* fsgnj f0, f1, f0: keep the sign (-0) */
+      hereB(e, ps);
+      w32(e, rt(0x53, 2, fop(dbl, 0x50), T1, 0, 0));                  /* feq t1, f0, f0 */
+      pn = brA(e, BNE, T1, ZERO);
+      li(e, T0, dbl ? 0x7ff8000000000000ull : 0x7fc00000u);
+      w32(e, rt(0x53, 0, dbl ? 0x79 : 0x78, 0, T0, 0));
+      hereB(e, pn);
+      stf(e, in->res, 0);
+      return true;
+    }
+    case RCH_OP_FABS:
+      ld(e, T0, in->a, EXT_Z);
+      li(e, T1, t == RCH_F32 ? 0x7fffffffu : 0x7fffffffffffffffull);
+      alu(e, 7, 0, T0, T0, T1);
+      st(e, in->res, T0);
+      return true;
+    case RCH_OP_MEMMOVE: {
+      size_t pf, top, pz1, pz2;
+      ld(e, T0, in->a, EXT_Z); ld(e, T1, in->b, EXT_Z); ld(e, T2, in->c, EXT_Z);
+      pf = brA(e, BGEU, T1, T0);                                      /* src >= dst: forward */
+      top = e->code->len;
+      pz1 = brA(e, BEQ, T2, ZERO);
+      w32(e, it(0x13, 0, T2, T2, -1));
+      alu(e, 0, 0, T3, T1, T2); w32(e, it(0x03, 4, T4, T3, 0));       /* lbu t4, src[n] */
+      alu(e, 0, 0, T3, T0, T2); w32(e, stt(0x23, 0, T3, T4, 0));      /* sb t4, dst[n] */
+      w32(e, encJ((int64_t)top - (int64_t)e->code->len));
+      hereB(e, pf);
+      top = e->code->len;
+      pz2 = brA(e, BEQ, T2, ZERO);
+      w32(e, it(0x03, 4, T3, T1, 0));
+      w32(e, stt(0x23, 0, T0, T3, 0));
+      w32(e, it(0x13, 0, T1, T1, 1));
+      w32(e, it(0x13, 0, T0, T0, 1));
+      w32(e, it(0x13, 0, T2, T2, -1));
+      w32(e, encJ((int64_t)top - (int64_t)e->code->len));
+      hereB(e, pz1); hereB(e, pz2);
+      return true;
+    }
     case RCH_OP_EQ: case RCH_OP_NE: case RCH_OP_ULT: case RCH_OP_ULE: case RCH_OP_SLT: case RCH_OP_SLE: {
       int ext = (in->op == RCH_OP_SLT || in->op == RCH_OP_SLE) ? EXT_S : EXT_Z;
       ld(e, T0, in->a, ext); ld(e, T1, in->b, ext);

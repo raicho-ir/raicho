@@ -1,0 +1,888 @@
+; native differential: bit counting, byte swap, floating-point math, memmove
+; c: unsigned char ctpop_i8(unsigned char)
+; c: unsigned char clz_i8(unsigned char)
+; c: unsigned char ctz_i8(unsigned char)
+; c: unsigned char bswap_i8(unsigned char)
+; c: unsigned short ctpop_i16(unsigned short)
+; c: unsigned short clz_i16(unsigned short)
+; c: unsigned short ctz_i16(unsigned short)
+; c: unsigned short bswap_i16(unsigned short)
+; c: unsigned int ctpop_i32(unsigned int)
+; c: unsigned int clz_i32(unsigned int)
+; c: unsigned int ctz_i32(unsigned int)
+; c: unsigned int bswap_i32(unsigned int)
+; c: unsigned long long ctpop_i64(unsigned long long)
+; c: unsigned long long clz_i64(unsigned long long)
+; c: unsigned long long ctz_i64(unsigned long long)
+; c: unsigned long long bswap_i64(unsigned long long)
+; c: unsigned int bitsconst_i32(unsigned int)
+; c: unsigned long long bitsconst_i64(unsigned long long)
+; c: unsigned long long fsqrt_f64(unsigned long long)
+; c: unsigned long long fabs_f64(unsigned long long)
+; c: unsigned long long ffloor_f64(unsigned long long)
+; c: unsigned long long fceil_f64(unsigned long long)
+; c: unsigned long long ftrunc_f64(unsigned long long)
+; c: unsigned long long fnearest_f64(unsigned long long)
+; c: unsigned int fsqrt_f32(unsigned int)
+; c: unsigned int fabs_f32(unsigned int)
+; c: unsigned int ffloor_f32(unsigned int)
+; c: unsigned int fceil_f32(unsigned int)
+; c: unsigned int ftrunc_f32(unsigned int)
+; c: unsigned int fnearest_f32(unsigned int)
+; c: unsigned long long mmv(unsigned long long, unsigned long long, unsigned long long)
+; vec: ctpop_i8 0
+; vec: ctpop_i8 1
+; vec: ctpop_i8 2
+; vec: ctpop_i8 3
+; vec: ctpop_i8 15
+; vec: ctpop_i8 33
+; vec: ctpop_i8 85
+; vec: ctpop_i8 127
+; vec: ctpop_i8 128
+; vec: ctpop_i8 170
+; vec: ctpop_i8 239
+; vec: ctpop_i8 240
+; vec: ctpop_i8 255
+; vec: clz_i8 0
+; vec: clz_i8 1
+; vec: clz_i8 2
+; vec: clz_i8 3
+; vec: clz_i8 15
+; vec: clz_i8 33
+; vec: clz_i8 85
+; vec: clz_i8 127
+; vec: clz_i8 128
+; vec: clz_i8 170
+; vec: clz_i8 239
+; vec: clz_i8 240
+; vec: clz_i8 255
+; vec: ctz_i8 0
+; vec: ctz_i8 1
+; vec: ctz_i8 2
+; vec: ctz_i8 3
+; vec: ctz_i8 15
+; vec: ctz_i8 33
+; vec: ctz_i8 85
+; vec: ctz_i8 127
+; vec: ctz_i8 128
+; vec: ctz_i8 170
+; vec: ctz_i8 239
+; vec: ctz_i8 240
+; vec: ctz_i8 255
+; vec: bswap_i8 0
+; vec: bswap_i8 1
+; vec: bswap_i8 2
+; vec: bswap_i8 3
+; vec: bswap_i8 15
+; vec: bswap_i8 33
+; vec: bswap_i8 85
+; vec: bswap_i8 127
+; vec: bswap_i8 128
+; vec: bswap_i8 170
+; vec: bswap_i8 239
+; vec: bswap_i8 240
+; vec: bswap_i8 255
+; vec: ctpop_i16 0
+; vec: ctpop_i16 1
+; vec: ctpop_i16 2
+; vec: ctpop_i16 3
+; vec: ctpop_i16 15
+; vec: ctpop_i16 85
+; vec: ctpop_i16 128
+; vec: ctpop_i16 170
+; vec: ctpop_i16 240
+; vec: ctpop_i16 256
+; vec: ctpop_i16 17185
+; vec: ctpop_i16 32767
+; vec: ctpop_i16 32768
+; vec: ctpop_i16 52719
+; vec: ctpop_i16 65535
+; vec: clz_i16 0
+; vec: clz_i16 1
+; vec: clz_i16 2
+; vec: clz_i16 3
+; vec: clz_i16 15
+; vec: clz_i16 85
+; vec: clz_i16 128
+; vec: clz_i16 170
+; vec: clz_i16 240
+; vec: clz_i16 256
+; vec: clz_i16 17185
+; vec: clz_i16 32767
+; vec: clz_i16 32768
+; vec: clz_i16 52719
+; vec: clz_i16 65535
+; vec: ctz_i16 0
+; vec: ctz_i16 1
+; vec: ctz_i16 2
+; vec: ctz_i16 3
+; vec: ctz_i16 15
+; vec: ctz_i16 85
+; vec: ctz_i16 128
+; vec: ctz_i16 170
+; vec: ctz_i16 240
+; vec: ctz_i16 256
+; vec: ctz_i16 17185
+; vec: ctz_i16 32767
+; vec: ctz_i16 32768
+; vec: ctz_i16 52719
+; vec: ctz_i16 65535
+; vec: bswap_i16 0
+; vec: bswap_i16 1
+; vec: bswap_i16 2
+; vec: bswap_i16 3
+; vec: bswap_i16 15
+; vec: bswap_i16 85
+; vec: bswap_i16 128
+; vec: bswap_i16 170
+; vec: bswap_i16 240
+; vec: bswap_i16 256
+; vec: bswap_i16 17185
+; vec: bswap_i16 32767
+; vec: bswap_i16 32768
+; vec: bswap_i16 52719
+; vec: bswap_i16 65535
+; vec: ctpop_i32 0
+; vec: ctpop_i32 1
+; vec: ctpop_i32 2
+; vec: ctpop_i32 3
+; vec: ctpop_i32 15
+; vec: ctpop_i32 85
+; vec: ctpop_i32 128
+; vec: ctpop_i32 170
+; vec: ctpop_i32 240
+; vec: ctpop_i32 256
+; vec: ctpop_i32 65536
+; vec: ctpop_i32 2147483647
+; vec: ctpop_i32 2147483648
+; vec: ctpop_i32 2271560481
+; vec: ctpop_i32 2427178479
+; vec: ctpop_i32 4294967295
+; vec: clz_i32 0
+; vec: clz_i32 1
+; vec: clz_i32 2
+; vec: clz_i32 3
+; vec: clz_i32 15
+; vec: clz_i32 85
+; vec: clz_i32 128
+; vec: clz_i32 170
+; vec: clz_i32 240
+; vec: clz_i32 256
+; vec: clz_i32 65536
+; vec: clz_i32 2147483647
+; vec: clz_i32 2147483648
+; vec: clz_i32 2271560481
+; vec: clz_i32 2427178479
+; vec: clz_i32 4294967295
+; vec: ctz_i32 0
+; vec: ctz_i32 1
+; vec: ctz_i32 2
+; vec: ctz_i32 3
+; vec: ctz_i32 15
+; vec: ctz_i32 85
+; vec: ctz_i32 128
+; vec: ctz_i32 170
+; vec: ctz_i32 240
+; vec: ctz_i32 256
+; vec: ctz_i32 65536
+; vec: ctz_i32 2147483647
+; vec: ctz_i32 2147483648
+; vec: ctz_i32 2271560481
+; vec: ctz_i32 2427178479
+; vec: ctz_i32 4294967295
+; vec: bswap_i32 0
+; vec: bswap_i32 1
+; vec: bswap_i32 2
+; vec: bswap_i32 3
+; vec: bswap_i32 15
+; vec: bswap_i32 85
+; vec: bswap_i32 128
+; vec: bswap_i32 170
+; vec: bswap_i32 240
+; vec: bswap_i32 256
+; vec: bswap_i32 65536
+; vec: bswap_i32 2147483647
+; vec: bswap_i32 2147483648
+; vec: bswap_i32 2271560481
+; vec: bswap_i32 2427178479
+; vec: bswap_i32 4294967295
+; vec: ctpop_i64 0
+; vec: ctpop_i64 1
+; vec: ctpop_i64 2
+; vec: ctpop_i64 3
+; vec: ctpop_i64 15
+; vec: ctpop_i64 85
+; vec: ctpop_i64 128
+; vec: ctpop_i64 170
+; vec: ctpop_i64 240
+; vec: ctpop_i64 256
+; vec: ctpop_i64 65536
+; vec: ctpop_i64 4294967296
+; vec: ctpop_i64 1311768467294899695
+; vec: ctpop_i64 9223372036854775807
+; vec: ctpop_i64 9223372036854775808
+; vec: ctpop_i64 18364757930599072545
+; vec: ctpop_i64 18446744073709551615
+; vec: clz_i64 0
+; vec: clz_i64 1
+; vec: clz_i64 2
+; vec: clz_i64 3
+; vec: clz_i64 15
+; vec: clz_i64 85
+; vec: clz_i64 128
+; vec: clz_i64 170
+; vec: clz_i64 240
+; vec: clz_i64 256
+; vec: clz_i64 65536
+; vec: clz_i64 4294967296
+; vec: clz_i64 1311768467294899695
+; vec: clz_i64 9223372036854775807
+; vec: clz_i64 9223372036854775808
+; vec: clz_i64 18364757930599072545
+; vec: clz_i64 18446744073709551615
+; vec: ctz_i64 0
+; vec: ctz_i64 1
+; vec: ctz_i64 2
+; vec: ctz_i64 3
+; vec: ctz_i64 15
+; vec: ctz_i64 85
+; vec: ctz_i64 128
+; vec: ctz_i64 170
+; vec: ctz_i64 240
+; vec: ctz_i64 256
+; vec: ctz_i64 65536
+; vec: ctz_i64 4294967296
+; vec: ctz_i64 1311768467294899695
+; vec: ctz_i64 9223372036854775807
+; vec: ctz_i64 9223372036854775808
+; vec: ctz_i64 18364757930599072545
+; vec: ctz_i64 18446744073709551615
+; vec: bswap_i64 0
+; vec: bswap_i64 1
+; vec: bswap_i64 2
+; vec: bswap_i64 3
+; vec: bswap_i64 15
+; vec: bswap_i64 85
+; vec: bswap_i64 128
+; vec: bswap_i64 170
+; vec: bswap_i64 240
+; vec: bswap_i64 256
+; vec: bswap_i64 65536
+; vec: bswap_i64 4294967296
+; vec: bswap_i64 1311768467294899695
+; vec: bswap_i64 9223372036854775807
+; vec: bswap_i64 9223372036854775808
+; vec: bswap_i64 18364757930599072545
+; vec: bswap_i64 18446744073709551615
+; vec: bitsconst_i32 0
+; vec: bitsconst_i32 7
+; vec: bitsconst_i64 0
+; vec: bitsconst_i64 7
+; vec: fsqrt_f64 0
+; vec: fsqrt_f64 20240225330731
+; vec: fsqrt_f64 4591870180066957722
+; vec: fsqrt_f64 4602678819172646911
+; vec: fsqrt_f64 4602678819172646912
+; vec: fsqrt_f64 4609434218613702656
+; vec: fsqrt_f64 4611686018427387904
+; vec: fsqrt_f64 4612811918334230528
+; vec: fsqrt_f64 4613937818241073152
+; vec: fsqrt_f64 4616189618054758400
+; vec: fsqrt_f64 4621256167635550208
+; vec: fsqrt_f64 4683220299150161609
+; vec: fsqrt_f64 4841369599423283199
+; vec: fsqrt_f64 4841369599423283200
+; vec: fsqrt_f64 4906019910204099648
+; vec: fsqrt_f64 9218868437227405312
+; vec: fsqrt_f64 9218868437227405313
+; vec: fsqrt_f64 9221120237041090560
+; vec: fsqrt_f64 9221365071651799040
+; vec: fsqrt_f64 9223372036854775808
+; vec: fsqrt_f64 13826050856027422720
+; vec: fsqrt_f64 13829653735729319117
+; vec: fsqrt_f64 13830554455654793216
+; vec: fsqrt_f64 13832806255468478464
+; vec: fsqrt_f64 13836183955189006336
+; vec: fsqrt_f64 13906592336004937417
+; vec: fsqrt_f64 14129391947058875456
+; vec: fsqrt_f64 18442240474082181120
+; vec: fsqrt_f64 18444492273895866368
+; vec: fabs_f64 0
+; vec: fabs_f64 20240225330731
+; vec: fabs_f64 4591870180066957722
+; vec: fabs_f64 4602678819172646911
+; vec: fabs_f64 4602678819172646912
+; vec: fabs_f64 4609434218613702656
+; vec: fabs_f64 4611686018427387904
+; vec: fabs_f64 4612811918334230528
+; vec: fabs_f64 4613937818241073152
+; vec: fabs_f64 4616189618054758400
+; vec: fabs_f64 4621256167635550208
+; vec: fabs_f64 4683220299150161609
+; vec: fabs_f64 4841369599423283199
+; vec: fabs_f64 4841369599423283200
+; vec: fabs_f64 4906019910204099648
+; vec: fabs_f64 9218868437227405312
+; vec: fabs_f64 9218868437227405313
+; vec: fabs_f64 9221120237041090560
+; vec: fabs_f64 9221365071651799040
+; vec: fabs_f64 9223372036854775808
+; vec: fabs_f64 13826050856027422720
+; vec: fabs_f64 13829653735729319117
+; vec: fabs_f64 13830554455654793216
+; vec: fabs_f64 13832806255468478464
+; vec: fabs_f64 13836183955189006336
+; vec: fabs_f64 13906592336004937417
+; vec: fabs_f64 14129391947058875456
+; vec: fabs_f64 18442240474082181120
+; vec: fabs_f64 18444492273895866368
+; vec: ffloor_f64 0
+; vec: ffloor_f64 20240225330731
+; vec: ffloor_f64 4591870180066957722
+; vec: ffloor_f64 4602678819172646911
+; vec: ffloor_f64 4602678819172646912
+; vec: ffloor_f64 4609434218613702656
+; vec: ffloor_f64 4611686018427387904
+; vec: ffloor_f64 4612811918334230528
+; vec: ffloor_f64 4613937818241073152
+; vec: ffloor_f64 4616189618054758400
+; vec: ffloor_f64 4621256167635550208
+; vec: ffloor_f64 4683220299150161609
+; vec: ffloor_f64 4841369599423283199
+; vec: ffloor_f64 4841369599423283200
+; vec: ffloor_f64 4906019910204099648
+; vec: ffloor_f64 9218868437227405312
+; vec: ffloor_f64 9218868437227405313
+; vec: ffloor_f64 9221120237041090560
+; vec: ffloor_f64 9221365071651799040
+; vec: ffloor_f64 9223372036854775808
+; vec: ffloor_f64 13826050856027422720
+; vec: ffloor_f64 13829653735729319117
+; vec: ffloor_f64 13830554455654793216
+; vec: ffloor_f64 13832806255468478464
+; vec: ffloor_f64 13836183955189006336
+; vec: ffloor_f64 13906592336004937417
+; vec: ffloor_f64 14129391947058875456
+; vec: ffloor_f64 18442240474082181120
+; vec: ffloor_f64 18444492273895866368
+; vec: fceil_f64 0
+; vec: fceil_f64 20240225330731
+; vec: fceil_f64 4591870180066957722
+; vec: fceil_f64 4602678819172646911
+; vec: fceil_f64 4602678819172646912
+; vec: fceil_f64 4609434218613702656
+; vec: fceil_f64 4611686018427387904
+; vec: fceil_f64 4612811918334230528
+; vec: fceil_f64 4613937818241073152
+; vec: fceil_f64 4616189618054758400
+; vec: fceil_f64 4621256167635550208
+; vec: fceil_f64 4683220299150161609
+; vec: fceil_f64 4841369599423283199
+; vec: fceil_f64 4841369599423283200
+; vec: fceil_f64 4906019910204099648
+; vec: fceil_f64 9218868437227405312
+; vec: fceil_f64 9218868437227405313
+; vec: fceil_f64 9221120237041090560
+; vec: fceil_f64 9221365071651799040
+; vec: fceil_f64 9223372036854775808
+; vec: fceil_f64 13826050856027422720
+; vec: fceil_f64 13829653735729319117
+; vec: fceil_f64 13830554455654793216
+; vec: fceil_f64 13832806255468478464
+; vec: fceil_f64 13836183955189006336
+; vec: fceil_f64 13906592336004937417
+; vec: fceil_f64 14129391947058875456
+; vec: fceil_f64 18442240474082181120
+; vec: fceil_f64 18444492273895866368
+; vec: ftrunc_f64 0
+; vec: ftrunc_f64 20240225330731
+; vec: ftrunc_f64 4591870180066957722
+; vec: ftrunc_f64 4602678819172646911
+; vec: ftrunc_f64 4602678819172646912
+; vec: ftrunc_f64 4609434218613702656
+; vec: ftrunc_f64 4611686018427387904
+; vec: ftrunc_f64 4612811918334230528
+; vec: ftrunc_f64 4613937818241073152
+; vec: ftrunc_f64 4616189618054758400
+; vec: ftrunc_f64 4621256167635550208
+; vec: ftrunc_f64 4683220299150161609
+; vec: ftrunc_f64 4841369599423283199
+; vec: ftrunc_f64 4841369599423283200
+; vec: ftrunc_f64 4906019910204099648
+; vec: ftrunc_f64 9218868437227405312
+; vec: ftrunc_f64 9218868437227405313
+; vec: ftrunc_f64 9221120237041090560
+; vec: ftrunc_f64 9221365071651799040
+; vec: ftrunc_f64 9223372036854775808
+; vec: ftrunc_f64 13826050856027422720
+; vec: ftrunc_f64 13829653735729319117
+; vec: ftrunc_f64 13830554455654793216
+; vec: ftrunc_f64 13832806255468478464
+; vec: ftrunc_f64 13836183955189006336
+; vec: ftrunc_f64 13906592336004937417
+; vec: ftrunc_f64 14129391947058875456
+; vec: ftrunc_f64 18442240474082181120
+; vec: ftrunc_f64 18444492273895866368
+; vec: fnearest_f64 0
+; vec: fnearest_f64 20240225330731
+; vec: fnearest_f64 4591870180066957722
+; vec: fnearest_f64 4602678819172646911
+; vec: fnearest_f64 4602678819172646912
+; vec: fnearest_f64 4609434218613702656
+; vec: fnearest_f64 4611686018427387904
+; vec: fnearest_f64 4612811918334230528
+; vec: fnearest_f64 4613937818241073152
+; vec: fnearest_f64 4616189618054758400
+; vec: fnearest_f64 4621256167635550208
+; vec: fnearest_f64 4683220299150161609
+; vec: fnearest_f64 4841369599423283199
+; vec: fnearest_f64 4841369599423283200
+; vec: fnearest_f64 4906019910204099648
+; vec: fnearest_f64 9218868437227405312
+; vec: fnearest_f64 9218868437227405313
+; vec: fnearest_f64 9221120237041090560
+; vec: fnearest_f64 9221365071651799040
+; vec: fnearest_f64 9223372036854775808
+; vec: fnearest_f64 13826050856027422720
+; vec: fnearest_f64 13829653735729319117
+; vec: fnearest_f64 13830554455654793216
+; vec: fnearest_f64 13832806255468478464
+; vec: fnearest_f64 13836183955189006336
+; vec: fnearest_f64 13906592336004937417
+; vec: fnearest_f64 14129391947058875456
+; vec: fnearest_f64 18442240474082181120
+; vec: fnearest_f64 18444492273895866368
+; vec: fsqrt_f32 0
+; vec: fsqrt_f32 71362
+; vec: fsqrt_f32 1036831949
+; vec: fsqrt_f32 1048576000
+; vec: fsqrt_f32 1056964608
+; vec: fsqrt_f32 1069547520
+; vec: fsqrt_f32 1073741824
+; vec: fsqrt_f32 1075838976
+; vec: fsqrt_f32 1077936128
+; vec: fsqrt_f32 1082130432
+; vec: fsqrt_f32 1091567616
+; vec: fsqrt_f32 1206984805
+; vec: fsqrt_f32 1258291199
+; vec: fsqrt_f32 1258291200
+; vec: fsqrt_f32 1266679808
+; vec: fsqrt_f32 1501560832
+; vec: fsqrt_f32 1621981420
+; vec: fsqrt_f32 2139095040
+; vec: fsqrt_f32 2139095041
+; vec: fsqrt_f32 2143289344
+; vec: fsqrt_f32 2143346349
+; vec: fsqrt_f32 2147483648
+; vec: fsqrt_f32 3204448256
+; vec: fsqrt_f32 3211159142
+; vec: fsqrt_f32 3212836864
+; vec: fsqrt_f32 3217031168
+; vec: fsqrt_f32 3223322624
+; vec: fsqrt_f32 3354468453
+; vec: fsqrt_f32 3769465068
+; vec: fsqrt_f32 4286578688
+; vec: fsqrt_f32 4290772992
+; vec: fabs_f32 0
+; vec: fabs_f32 71362
+; vec: fabs_f32 1036831949
+; vec: fabs_f32 1048576000
+; vec: fabs_f32 1056964608
+; vec: fabs_f32 1069547520
+; vec: fabs_f32 1073741824
+; vec: fabs_f32 1075838976
+; vec: fabs_f32 1077936128
+; vec: fabs_f32 1082130432
+; vec: fabs_f32 1091567616
+; vec: fabs_f32 1206984805
+; vec: fabs_f32 1258291199
+; vec: fabs_f32 1258291200
+; vec: fabs_f32 1266679808
+; vec: fabs_f32 1501560832
+; vec: fabs_f32 1621981420
+; vec: fabs_f32 2139095040
+; vec: fabs_f32 2139095041
+; vec: fabs_f32 2143289344
+; vec: fabs_f32 2143346349
+; vec: fabs_f32 2147483648
+; vec: fabs_f32 3204448256
+; vec: fabs_f32 3211159142
+; vec: fabs_f32 3212836864
+; vec: fabs_f32 3217031168
+; vec: fabs_f32 3223322624
+; vec: fabs_f32 3354468453
+; vec: fabs_f32 3769465068
+; vec: fabs_f32 4286578688
+; vec: fabs_f32 4290772992
+; vec: ffloor_f32 0
+; vec: ffloor_f32 71362
+; vec: ffloor_f32 1036831949
+; vec: ffloor_f32 1048576000
+; vec: ffloor_f32 1056964608
+; vec: ffloor_f32 1069547520
+; vec: ffloor_f32 1073741824
+; vec: ffloor_f32 1075838976
+; vec: ffloor_f32 1077936128
+; vec: ffloor_f32 1082130432
+; vec: ffloor_f32 1091567616
+; vec: ffloor_f32 1206984805
+; vec: ffloor_f32 1258291199
+; vec: ffloor_f32 1258291200
+; vec: ffloor_f32 1266679808
+; vec: ffloor_f32 1501560832
+; vec: ffloor_f32 1621981420
+; vec: ffloor_f32 2139095040
+; vec: ffloor_f32 2139095041
+; vec: ffloor_f32 2143289344
+; vec: ffloor_f32 2143346349
+; vec: ffloor_f32 2147483648
+; vec: ffloor_f32 3204448256
+; vec: ffloor_f32 3211159142
+; vec: ffloor_f32 3212836864
+; vec: ffloor_f32 3217031168
+; vec: ffloor_f32 3223322624
+; vec: ffloor_f32 3354468453
+; vec: ffloor_f32 3769465068
+; vec: ffloor_f32 4286578688
+; vec: ffloor_f32 4290772992
+; vec: fceil_f32 0
+; vec: fceil_f32 71362
+; vec: fceil_f32 1036831949
+; vec: fceil_f32 1048576000
+; vec: fceil_f32 1056964608
+; vec: fceil_f32 1069547520
+; vec: fceil_f32 1073741824
+; vec: fceil_f32 1075838976
+; vec: fceil_f32 1077936128
+; vec: fceil_f32 1082130432
+; vec: fceil_f32 1091567616
+; vec: fceil_f32 1206984805
+; vec: fceil_f32 1258291199
+; vec: fceil_f32 1258291200
+; vec: fceil_f32 1266679808
+; vec: fceil_f32 1501560832
+; vec: fceil_f32 1621981420
+; vec: fceil_f32 2139095040
+; vec: fceil_f32 2139095041
+; vec: fceil_f32 2143289344
+; vec: fceil_f32 2143346349
+; vec: fceil_f32 2147483648
+; vec: fceil_f32 3204448256
+; vec: fceil_f32 3211159142
+; vec: fceil_f32 3212836864
+; vec: fceil_f32 3217031168
+; vec: fceil_f32 3223322624
+; vec: fceil_f32 3354468453
+; vec: fceil_f32 3769465068
+; vec: fceil_f32 4286578688
+; vec: fceil_f32 4290772992
+; vec: ftrunc_f32 0
+; vec: ftrunc_f32 71362
+; vec: ftrunc_f32 1036831949
+; vec: ftrunc_f32 1048576000
+; vec: ftrunc_f32 1056964608
+; vec: ftrunc_f32 1069547520
+; vec: ftrunc_f32 1073741824
+; vec: ftrunc_f32 1075838976
+; vec: ftrunc_f32 1077936128
+; vec: ftrunc_f32 1082130432
+; vec: ftrunc_f32 1091567616
+; vec: ftrunc_f32 1206984805
+; vec: ftrunc_f32 1258291199
+; vec: ftrunc_f32 1258291200
+; vec: ftrunc_f32 1266679808
+; vec: ftrunc_f32 1501560832
+; vec: ftrunc_f32 1621981420
+; vec: ftrunc_f32 2139095040
+; vec: ftrunc_f32 2139095041
+; vec: ftrunc_f32 2143289344
+; vec: ftrunc_f32 2143346349
+; vec: ftrunc_f32 2147483648
+; vec: ftrunc_f32 3204448256
+; vec: ftrunc_f32 3211159142
+; vec: ftrunc_f32 3212836864
+; vec: ftrunc_f32 3217031168
+; vec: ftrunc_f32 3223322624
+; vec: ftrunc_f32 3354468453
+; vec: ftrunc_f32 3769465068
+; vec: ftrunc_f32 4286578688
+; vec: ftrunc_f32 4290772992
+; vec: fnearest_f32 0
+; vec: fnearest_f32 71362
+; vec: fnearest_f32 1036831949
+; vec: fnearest_f32 1048576000
+; vec: fnearest_f32 1056964608
+; vec: fnearest_f32 1069547520
+; vec: fnearest_f32 1073741824
+; vec: fnearest_f32 1075838976
+; vec: fnearest_f32 1077936128
+; vec: fnearest_f32 1082130432
+; vec: fnearest_f32 1091567616
+; vec: fnearest_f32 1206984805
+; vec: fnearest_f32 1258291199
+; vec: fnearest_f32 1258291200
+; vec: fnearest_f32 1266679808
+; vec: fnearest_f32 1501560832
+; vec: fnearest_f32 1621981420
+; vec: fnearest_f32 2139095040
+; vec: fnearest_f32 2139095041
+; vec: fnearest_f32 2143289344
+; vec: fnearest_f32 2143346349
+; vec: fnearest_f32 2147483648
+; vec: fnearest_f32 3204448256
+; vec: fnearest_f32 3211159142
+; vec: fnearest_f32 3212836864
+; vec: fnearest_f32 3217031168
+; vec: fnearest_f32 3223322624
+; vec: fnearest_f32 3354468453
+; vec: fnearest_f32 3769465068
+; vec: fnearest_f32 4286578688
+; vec: fnearest_f32 4290772992
+; vec: mmv 0 0 0
+; vec: mmv 0 0 32
+; vec: mmv 1 0 31
+; vec: mmv 0 1 31
+; vec: mmv 8 0 24
+; vec: mmv 0 8 24
+; vec: mmv 3 5 20
+; vec: mmv 5 3 20
+; vec: mmv 16 0 16
+; vec: mmv 0 16 16
+; vec: mmv 7 9 2
+; vec: mmv 9 7 2
+; vec: mmv 31 0 1
+; vec: mmv 0 31 1
+; vec: mmv 2 4 28
+; vec: mmv 4 2 28
+; vec: mmv 10 10 5
+; vec: mmv 12 11 20
+; vec: mmv 11 12 20
+; vec: mmv 0 4 5
+; vec: mmv 4 0 5
+; vec: mmv 17 3 15
+; vec: mmv 3 17 15
+
+func @ctpop_i8(i8) -> i8 cc=c {
+entry(%a: i8):
+  %r = ctpop.i8 %a
+  ret %r
+}
+func @clz_i8(i8) -> i8 cc=c {
+entry(%a: i8):
+  %r = clz.i8 %a
+  ret %r
+}
+func @ctz_i8(i8) -> i8 cc=c {
+entry(%a: i8):
+  %r = ctz.i8 %a
+  ret %r
+}
+func @bswap_i8(i8) -> i8 cc=c {
+entry(%a: i8):
+  %r = bswap.i8 %a
+  ret %r
+}
+func @ctpop_i16(i16) -> i16 cc=c {
+entry(%a: i16):
+  %r = ctpop.i16 %a
+  ret %r
+}
+func @clz_i16(i16) -> i16 cc=c {
+entry(%a: i16):
+  %r = clz.i16 %a
+  ret %r
+}
+func @ctz_i16(i16) -> i16 cc=c {
+entry(%a: i16):
+  %r = ctz.i16 %a
+  ret %r
+}
+func @bswap_i16(i16) -> i16 cc=c {
+entry(%a: i16):
+  %r = bswap.i16 %a
+  ret %r
+}
+func @ctpop_i32(i32) -> i32 cc=c {
+entry(%a: i32):
+  %r = ctpop.i32 %a
+  ret %r
+}
+func @clz_i32(i32) -> i32 cc=c {
+entry(%a: i32):
+  %r = clz.i32 %a
+  ret %r
+}
+func @ctz_i32(i32) -> i32 cc=c {
+entry(%a: i32):
+  %r = ctz.i32 %a
+  ret %r
+}
+func @bswap_i32(i32) -> i32 cc=c {
+entry(%a: i32):
+  %r = bswap.i32 %a
+  ret %r
+}
+func @ctpop_i64(i64) -> i64 cc=c {
+entry(%a: i64):
+  %r = ctpop.i64 %a
+  ret %r
+}
+func @clz_i64(i64) -> i64 cc=c {
+entry(%a: i64):
+  %r = clz.i64 %a
+  ret %r
+}
+func @ctz_i64(i64) -> i64 cc=c {
+entry(%a: i64):
+  %r = ctz.i64 %a
+  ret %r
+}
+func @bswap_i64(i64) -> i64 cc=c {
+entry(%a: i64):
+  %r = bswap.i64 %a
+  ret %r
+}
+func @bitsconst_i32(i32) -> i32 cc=c {
+entry(%a: i32):
+  %k = iconst.i32 40
+  %p = ctpop.i32 %k
+  %z = clz.i32 %k
+  %c = ctz.i32 %k
+  %s = bswap.i32 %k
+  %r1 = add.i32 %p, %z
+  %r2 = add.i32 %c, %s
+  %r3 = add.i32 %r1, %r2
+  %r = add.i32 %r3, %a
+  ret %r
+}
+func @bitsconst_i64(i64) -> i64 cc=c {
+entry(%a: i64):
+  %k = iconst.i64 40
+  %p = ctpop.i64 %k
+  %z = clz.i64 %k
+  %c = ctz.i64 %k
+  %s = bswap.i64 %k
+  %r1 = add.i64 %p, %z
+  %r2 = add.i64 %c, %s
+  %r3 = add.i64 %r1, %r2
+  %r = add.i64 %r3, %a
+  ret %r
+}
+func @fsqrt_f64(i64) -> i64 cc=c {
+entry(%a: i64):
+  %x = bitcast.f64 %a
+  %r = fsqrt.f64 %x
+  %o = bitcast.i64 %r
+  ret %o
+}
+func @fabs_f64(i64) -> i64 cc=c {
+entry(%a: i64):
+  %x = bitcast.f64 %a
+  %r = fabs.f64 %x
+  %o = bitcast.i64 %r
+  ret %o
+}
+func @ffloor_f64(i64) -> i64 cc=c {
+entry(%a: i64):
+  %x = bitcast.f64 %a
+  %r = ffloor.f64 %x
+  %o = bitcast.i64 %r
+  ret %o
+}
+func @fceil_f64(i64) -> i64 cc=c {
+entry(%a: i64):
+  %x = bitcast.f64 %a
+  %r = fceil.f64 %x
+  %o = bitcast.i64 %r
+  ret %o
+}
+func @ftrunc_f64(i64) -> i64 cc=c {
+entry(%a: i64):
+  %x = bitcast.f64 %a
+  %r = ftrunc.f64 %x
+  %o = bitcast.i64 %r
+  ret %o
+}
+func @fnearest_f64(i64) -> i64 cc=c {
+entry(%a: i64):
+  %x = bitcast.f64 %a
+  %r = fnearest.f64 %x
+  %o = bitcast.i64 %r
+  ret %o
+}
+func @fsqrt_f32(i32) -> i32 cc=c {
+entry(%a: i32):
+  %x = bitcast.f32 %a
+  %r = fsqrt.f32 %x
+  %o = bitcast.i32 %r
+  ret %o
+}
+func @fabs_f32(i32) -> i32 cc=c {
+entry(%a: i32):
+  %x = bitcast.f32 %a
+  %r = fabs.f32 %x
+  %o = bitcast.i32 %r
+  ret %o
+}
+func @ffloor_f32(i32) -> i32 cc=c {
+entry(%a: i32):
+  %x = bitcast.f32 %a
+  %r = ffloor.f32 %x
+  %o = bitcast.i32 %r
+  ret %o
+}
+func @fceil_f32(i32) -> i32 cc=c {
+entry(%a: i32):
+  %x = bitcast.f32 %a
+  %r = fceil.f32 %x
+  %o = bitcast.i32 %r
+  ret %o
+}
+func @ftrunc_f32(i32) -> i32 cc=c {
+entry(%a: i32):
+  %x = bitcast.f32 %a
+  %r = ftrunc.f32 %x
+  %o = bitcast.i32 %r
+  ret %o
+}
+func @fnearest_f32(i32) -> i32 cc=c {
+entry(%a: i32):
+  %x = bitcast.f32 %a
+  %r = fnearest.f32 %x
+  %o = bitcast.i32 %r
+  ret %o
+}
+func @mmv(i64, i64, i64) -> i64 cc=c {
+  slot 0: size=32 align=8
+entry(%d: i64, %s: i64, %n: i64):
+  %b = slotaddr 0
+  %p0 = ptradd %b, 0
+  %c0 = iconst.i64 578437695752307201
+  store.i64 %p0, %c0
+  %p1 = ptradd %b, 8
+  %c1 = iconst.i64 1157159078456920585
+  store.i64 %p1, %c1
+  %p2 = ptradd %b, 16
+  %c2 = iconst.i64 1735880461161533969
+  store.i64 %p2, %c2
+  %p3 = ptradd %b, 24
+  %c3 = iconst.i64 2314601843866147353
+  store.i64 %p3, %c3
+  %dp = ptradd %b, %d
+  %sp = ptradd %b, %s
+  memmove %dp, %sp, %n
+  %w0 = load.i64 %p0
+  %w1 = load.i64 %p1
+  %w2 = load.i64 %p2
+  %w3 = load.i64 %p3
+  %m1 = iconst.i64 31
+  %m2 = iconst.i64 131
+  %m3 = iconst.i64 1031
+  %t1 = mul.i64 %w1, %m1
+  %t2 = mul.i64 %w2, %m2
+  %t3 = mul.i64 %w3, %m3
+  %a1 = add.i64 %w0, %t1
+  %a2 = add.i64 %a1, %t2
+  %r = add.i64 %a2, %t3
+  ret %r
+}

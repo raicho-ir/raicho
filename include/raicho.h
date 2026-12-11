@@ -217,18 +217,21 @@ typedef enum rch_op {
   RCH_OP_SDIV = 0x0004, RCH_OP_UREM = 0x0005, RCH_OP_SREM = 0x0006, RCH_OP_AND = 0x0007,
   RCH_OP_OR = 0x0008, RCH_OP_XOR = 0x0009, RCH_OP_SHL = 0x000a, RCH_OP_LSHR = 0x000b,
   RCH_OP_ASHR = 0x000c, RCH_OP_NEG = 0x000d, RCH_OP_NOT = 0x000e,
+  RCH_OP_CTPOP = 0x000f, RCH_OP_CLZ = 0x0010, RCH_OP_CTZ = 0x0011, RCH_OP_BSWAP = 0x0012,
   RCH_OP_EQ = 0x0100, RCH_OP_NE = 0x0101, RCH_OP_ULT = 0x0102, RCH_OP_ULE = 0x0103,
   RCH_OP_SLT = 0x0104, RCH_OP_SLE = 0x0105,
   RCH_OP_FADD = 0x0200, RCH_OP_FSUB = 0x0201, RCH_OP_FMUL = 0x0202, RCH_OP_FDIV = 0x0203,
   RCH_OP_FNEG = 0x0204, RCH_OP_FCMP_EQ = 0x0205, RCH_OP_FCMP_LT = 0x0206,
   RCH_OP_FCMP_LE = 0x0207, RCH_OP_FCMP_UNO = 0x0208,
+  RCH_OP_FSQRT = 0x0209, RCH_OP_FABS = 0x020a, RCH_OP_FFLOOR = 0x020b, RCH_OP_FCEIL = 0x020c,
+  RCH_OP_FTRUNC = 0x020d, RCH_OP_FNEAREST = 0x020e,
   RCH_OP_ZEXT = 0x0300, RCH_OP_SEXT = 0x0301, RCH_OP_TRUNC = 0x0302, RCH_OP_FPTOSI = 0x0303,
   RCH_OP_FPTOUI = 0x0304, RCH_OP_SITOFP = 0x0305, RCH_OP_UITOFP = 0x0306,
   RCH_OP_FPEXT = 0x0307, RCH_OP_FPTRUNC = 0x0308, RCH_OP_BITCAST = 0x0309,
   RCH_OP_PTRTOINT = 0x030a, RCH_OP_INTTOPTR = 0x030b,
   RCH_OP_LOAD = 0x0400, RCH_OP_STORE = 0x0401, RCH_OP_SLOTADDR = 0x0402,
   RCH_OP_GLOBALADDR = 0x0403, RCH_OP_MEMCPY = 0x0404, RCH_OP_MEMSET = 0x0405,
-  RCH_OP_PTRADD = 0x0406,
+  RCH_OP_PTRADD = 0x0406, RCH_OP_MEMMOVE = 0x0407,
   RCH_OP_BR = 0x0500, RCH_OP_BRIF = 0x0501, RCH_OP_SWITCH = 0x0502, RCH_OP_RET = 0x0503,
   RCH_OP_UNREACHABLE = 0x0504, RCH_OP_CALL = 0x0505, RCH_OP_CALL_INDIRECT = 0x0506,
   RCH_OP_TRAP = 0x0507,
@@ -255,6 +258,7 @@ rch_val rch_v1_slotaddr(rch_builder *b, uint32_t slot);
 rch_val rch_v1_globaladdr(rch_builder *b, rch_sym s);
 void rch_v1_memcpy(rch_builder *b, rch_val dst, rch_val src, rch_val len);
 void rch_v1_memset(rch_builder *b, rch_val dst, rch_val byte, rch_val len);
+void rch_v1_memmove(rch_builder *b, rch_val dst, rch_val src, rch_val len);
 rch_val rch_v1_ptradd(rch_builder *b, rch_val p, rch_val off);
 rch_val rch_v1_call(rch_builder *b, uint32_t funcidx, const rch_val *args, size_t nargs);
 rch_val rch_v1_call_indirect(rch_builder *b, rch_val fnptr, rch_sig sig, const rch_val *args,
@@ -301,6 +305,16 @@ void rch_v1_fence(rch_builder *b);
 #define rch_fmul(b, t, x, y) rch_binop((b), RCH_OP_FMUL, (t), (x), (y))
 #define rch_fdiv(b, t, x, y) rch_binop((b), RCH_OP_FDIV, (t), (x), (y))
 #define rch_fneg(b, t, x) rch_unop((b), RCH_OP_FNEG, (t), (x))
+#define rch_ctpop(b, t, x) rch_unop((b), RCH_OP_CTPOP, (t), (x))
+#define rch_clz(b, t, x) rch_unop((b), RCH_OP_CLZ, (t), (x))
+#define rch_ctz(b, t, x) rch_unop((b), RCH_OP_CTZ, (t), (x))
+#define rch_bswap(b, t, x) rch_unop((b), RCH_OP_BSWAP, (t), (x))
+#define rch_fsqrt(b, t, x) rch_unop((b), RCH_OP_FSQRT, (t), (x))
+#define rch_fabs(b, t, x) rch_unop((b), RCH_OP_FABS, (t), (x))
+#define rch_ffloor(b, t, x) rch_unop((b), RCH_OP_FFLOOR, (t), (x))
+#define rch_fceil(b, t, x) rch_unop((b), RCH_OP_FCEIL, (t), (x))
+#define rch_ftrunc(b, t, x) rch_unop((b), RCH_OP_FTRUNC, (t), (x))
+#define rch_fnearest(b, t, x) rch_unop((b), RCH_OP_FNEAREST, (t), (x))
 #define rch_zext(b, dst, x) rch_conv((b), RCH_OP_ZEXT, (dst), (x))
 #define rch_sext(b, dst, x) rch_conv((b), RCH_OP_SEXT, (dst), (x))
 #define rch_trunc(b, dst, x) rch_conv((b), RCH_OP_TRUNC, (dst), (x))
@@ -454,6 +468,7 @@ void rch_v1_jit_free(rch_jit *j);
 #define rch_load rch_v1_load
 #define rch_memcpy rch_v1_memcpy
 #define rch_memset rch_v1_memset
+#define rch_memmove rch_v1_memmove
 #define rch_module_free rch_v1_module_free
 #define rch_module_load rch_v1_module_load
 #define rch_module_load_ex rch_v1_module_load_ex

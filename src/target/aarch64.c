@@ -466,6 +466,76 @@ static bool lower_ins(em *e, const rch_ins *in, uint32_t bi) {
     }
     case RCH_OP_NEG: ld(e, X9, in->a, EXT_Z); alu_rrr(e, A_SUB, X9, XZR, X9); st(e, in->res, X9); return true;
     case RCH_OP_NOT: ld(e, X9, in->a, EXT_Z); w32(e, 0xaa2003e0u | (unsigned)X9 << 16 | (unsigned)X9); st(e, in->res, X9); return true;
+    case RCH_OP_CTPOP:
+      ld(e, X9, in->a, EXT_Z);
+      w32(e, 0x9e670120u);                       /* fmov d0, x9 */
+      w32(e, 0x0e205800u);                       /* cnt v0.8b, v0.8b */
+      w32(e, 0x0e31b800u);                       /* addv b0, v0.8b */
+      w32(e, 0x1e260009u);                       /* fmov w9, s0 */
+      st(e, in->res, X9);
+      return true;
+    case RCH_OP_CLZ:
+      ld(e, X9, in->a, EXT_Z);
+      w32(e, 0xdac01000u | (unsigned)X9 << 5 | X9);                 /* clz x9, x9 */
+      if (bits < 64) w32(e, 0xd1000000u | (64 - bits) << 10 | (unsigned)X9 << 5 | X9);
+      st(e, in->res, X9);
+      return true;
+    case RCH_OP_CTZ:
+      ld(e, X9, in->a, EXT_Z);
+      if (bits < 64) { mov_ri(e, X10, (uint64_t)1 << bits); alu_rrr(e, A_ORR, X9, X9, X10); } /* a zero input gives bits */
+      w32(e, 0xdac00000u | (unsigned)X9 << 5 | X9);                 /* rbit x9, x9 */
+      w32(e, 0xdac01000u | (unsigned)X9 << 5 | X9);                 /* clz x9, x9 */
+      st(e, in->res, X9);
+      return true;
+    case RCH_OP_BSWAP:
+      ld(e, X9, in->a, EXT_Z);
+      if (bits > 8) {
+        w32(e, 0xdac00c00u | (unsigned)X9 << 5 | X9);               /* rev x9, x9 */
+        if (bits < 64) w32(e, 0xd340fc00u | (64 - bits) << 16 | (unsigned)X9 << 5 | X9); /* lsr x9, x9, #64-bits */
+      }
+      st(e, in->res, X9);
+      return true;
+    case RCH_OP_FSQRT:
+      ldf(e, 0, in->a);
+      w32(e, t == RCH_F32 ? 0x1e21c000u : 0x1e61c000u);              /* fsqrt s0/d0, s0/d0 */
+      canon_f(e, t);
+      stf(e, in->res, 0);
+      return true;
+    case RCH_OP_FFLOOR: case RCH_OP_FCEIL: case RCH_OP_FTRUNC: case RCH_OP_FNEAREST: {
+      uint32_t w = in->op == RCH_OP_FFLOOR ? 0x1e654000u : in->op == RCH_OP_FCEIL ? 0x1e64c000u : in->op == RCH_OP_FTRUNC ? 0x1e65c000u : 0x1e644000u;
+      ldf(e, 0, in->a);
+      w32(e, t == RCH_F32 ? (w & ~0x00400000u) : w);                 /* frintm / frintp / frintz / frintn */
+      canon_f(e, t);
+      stf(e, in->res, 0);
+      return true;
+    }
+    case RCH_OP_FABS:
+      ld(e, X9, in->a, EXT_Z);
+      mov_ri(e, X10, t == RCH_F32 ? 0x7fffffffu : 0x7fffffffffffffffull);
+      alu_rrr(e, A_AND, X9, X9, X10);
+      st(e, in->res, X9);
+      return true;
+    case RCH_OP_MEMMOVE: {
+      size_t pf, top, pz1, pz2;
+      ld(e, X9, in->a, EXT_Z); ld(e, X10, in->b, EXT_Z); ld(e, X11, in->c, EXT_Z);
+      cmp_rr(e, X9, X10);
+      pf = bcond(e, C_LS);                                           /* dst <= src: forward */
+      top = e->code->len;
+      pz1 = cbz_(e, X11, false);
+      w32(e, 0xd1000400u | (unsigned)X11 << 5 | X11);                /* sub x11, x11, #1 */
+      w32(e, 0x38606800u | (unsigned)X11 << 16 | (unsigned)X10 << 5 | X12); /* ldrb w12, [x10, x11] */
+      w32(e, 0x38206800u | (unsigned)X11 << 16 | (unsigned)X9 << 5 | X12);  /* strb w12, [x9, x11] */
+      w32(e, 0x14000000u | ((uint32_t)((int64_t)(top - e->code->len) / 4) & 0x3ffffffu));
+      here19(e, pf);
+      top = e->code->len;
+      pz2 = cbz_(e, X11, false);
+      w32(e, 0x38401400u | (unsigned)X10 << 5 | (unsigned)X12);
+      w32(e, 0x38001400u | (unsigned)X9 << 5 | (unsigned)X12);
+      w32(e, 0xd1000400u | (unsigned)X11 << 5 | (unsigned)X11);
+      w32(e, 0x14000000u | ((uint32_t)((int64_t)(top - e->code->len) / 4) & 0x3ffffffu));
+      here19(e, pz1); here19(e, pz2);
+      return true;
+    }
     case RCH_OP_EQ: case RCH_OP_NE: case RCH_OP_ULT: case RCH_OP_ULE: case RCH_OP_SLT: case RCH_OP_SLE: {
       int ext = (in->op == RCH_OP_SLT || in->op == RCH_OP_SLE) ? EXT_S : EXT_Z;
       ld(e, X9, in->a, ext); ld(e, X10, in->b, ext);

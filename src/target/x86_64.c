@@ -640,6 +640,58 @@ static bool lower_ins(em *e, const rch_ins *in, uint32_t bi, uint32_t nblocks) {
       op_r(e, 0, 1, 0xf7, 1, in->op == RCH_OP_NEG ? 3 : 2, RAX);
       st(e, in->res, RAX);
       return true;
+    case RCH_OP_CTPOP:
+      ld(e, RAX, in->a, EXT_Z);
+      op_r(e, 0xf3, 1, 0x0fb8, 2, RAX, RAX);                                   /* popcnt rax, rax */
+      st(e, in->res, RAX);
+      return true;
+    case RCH_OP_CLZ: {
+      unsigned nbits = rch_type_bits(t);
+      ld(e, RAX, in->a, EXT_Z);
+      mov_ri(e, RCX, ~(uint64_t)0);
+      op_r(e, 0, 1, 0x0fbd, 2, RAX, RAX);                                      /* bsr rax, rax (ZF when the source is 0) */
+      op_r(e, 0, 1, 0x0f44, 2, RAX, RCX);                                      /* cmovz rax, rcx: index -1 */
+      op_r(e, 0, 1, 0xf7, 1, 3, RAX);                                          /* neg rax */
+      op_r(e, 0, 1, 0x81, 1, 0, RAX); u32(e, nbits - 1);                       /* add rax, bits-1 */
+      st(e, in->res, RAX);
+      return true;
+    }
+    case RCH_OP_CTZ:
+      ld(e, RAX, in->a, EXT_Z);
+      mov_ri(e, RCX, rch_type_bits(t));
+      op_r(e, 0, 1, 0x0fbc, 2, RAX, RAX);                                      /* bsf rax, rax */
+      op_r(e, 0, 1, 0x0f44, 2, RAX, RCX);                                      /* cmovz rax, rcx: bits */
+      st(e, in->res, RAX);
+      return true;
+    case RCH_OP_BSWAP: {
+      unsigned nbits = rch_type_bits(t);
+      ld(e, RAX, in->a, EXT_Z);
+      if (nbits > 8) {
+        u8(e, 0x48); u8(e, 0x0f); u8(e, 0xc8);                                 /* bswap rax */
+        if (nbits < 64) { op_r(e, 0, 1, 0xc1, 1, 5, RAX); u8(e, 64 - nbits); } /* shr rax, 64-bits */
+      }
+      st(e, in->res, RAX);
+      return true;
+    }
+    case RCH_OP_FSQRT:
+      ldx(e, 0, in->a);
+      op_r(e, t == RCH_F32 ? 0xf3 : 0xf2, 0, 0x0f51, 2, 0, 0);                 /* sqrtss / sqrtsd */
+      canon_f(e, t);
+      stx(e, in->res, 0);
+      return true;
+    case RCH_OP_FFLOOR: case RCH_OP_FCEIL: case RCH_OP_FTRUNC: case RCH_OP_FNEAREST:
+      ldx(e, 0, in->a);
+      op_r(e, 0x66, 0, t == RCH_F32 ? 0x0f3a0au : 0x0f3a0bu, 3, 0, 0);         /* roundss / roundsd (SSE4.1) */
+      u8(e, in->op == RCH_OP_FFLOOR ? 9 : in->op == RCH_OP_FCEIL ? 10 : in->op == RCH_OP_FTRUNC ? 11 : 8);
+      canon_f(e, t);
+      stx(e, in->res, 0);
+      return true;
+    case RCH_OP_FABS:
+      ld(e, RAX, in->a, EXT_Z);
+      mov_ri(e, RCX, t == RCH_F32 ? 0x7fffffffu : 0x7fffffffffffffffull);
+      alu(e, AND, RAX, RCX);
+      st(e, in->res, RAX);
+      return true;
     case RCH_OP_EQ: case RCH_OP_NE: case RCH_OP_ULT: case RCH_OP_ULE: case RCH_OP_SLT: case RCH_OP_SLE: {
       int ext = (in->op == RCH_OP_SLT || in->op == RCH_OP_SLE) ? EXT_S : EXT_Z;
       if (tbytes(e->f->vtype[in->a]) == 8 && e->vreg[in->a] >= 0 && !e->isconst[in->a]) {
@@ -745,6 +797,23 @@ static bool lower_ins(em *e, const rch_ins *in, uint32_t bi, uint32_t nblocks) {
       ld(e, RDI, in->a, EXT_Z); ld(e, RSI, in->b, EXT_Z); ld(e, RCX, in->c, EXT_Z);
       u8(e, 0xf3); u8(e, 0xa4);
       return true;
+    case RCH_OP_MEMMOVE: {
+      size_t pfwd, pdone;
+      ld(e, RDI, in->a, EXT_Z); ld(e, RSI, in->b, EXT_Z); ld(e, RCX, in->c, EXT_Z);
+      alu(e, CMP, RDI, RSI);
+      pfwd = jcc8(e, CC_BE);                                                  /* dst <= src: copy forwards */
+      alu(e, ADD, RSI, RCX); alu(e, ADD, RDI, RCX);
+      op_r(e, 0, 1, 0x83, 1, 5, RSI); u8(e, 1);                               /* sub rsi, 1 */
+      op_r(e, 0, 1, 0x83, 1, 5, RDI); u8(e, 1);
+      u8(e, 0xfd);                                                            /* std */
+      u8(e, 0xf3); u8(e, 0xa4);
+      u8(e, 0xfc);                                                            /* cld */
+      pdone = jmp8(e);
+      here8(e, pfwd);
+      u8(e, 0xf3); u8(e, 0xa4);
+      here8(e, pdone);
+      return true;
+    }
     case RCH_OP_MEMSET:
       ld(e, RDI, in->a, EXT_Z); ld(e, RAX, in->b, EXT_Z); ld(e, RCX, in->c, EXT_Z);
       u8(e, 0xf3); u8(e, 0xaa);
@@ -958,7 +1027,7 @@ static void pick_regs(em *e, rch_func *f) {
       clob[pp++] = cnt;
       for (q = 0; q < b->nins; q++) {
         switch (b->ins[q].op) {
-          case RCH_OP_CALL: case RCH_OP_CALL_INDIRECT: case RCH_OP_MEMCPY: case RCH_OP_MEMSET:
+          case RCH_OP_CALL: case RCH_OP_CALL_INDIRECT: case RCH_OP_MEMCPY: case RCH_OP_MEMMOVE: case RCH_OP_MEMSET:
           case RCH_OP_ARMW_XCHG: case RCH_OP_ARMW_ADD: case RCH_OP_ARMW_SUB: case RCH_OP_ARMW_AND:
           case RCH_OP_ARMW_OR: case RCH_OP_ARMW_XOR: case RCH_OP_ACAS: cnt++; break;
           default: break;
@@ -1084,7 +1153,7 @@ static void emit_func(em *e, rch_func *f) {
     bool uses = false;
     for (bi = 0; bi < f->nblocks && !uses; bi++)
       for (q = 0; q < f->blocks[bi]->nins; q++)
-        if (f->blocks[bi]->ins[q].op == RCH_OP_MEMCPY || f->blocks[bi]->ins[q].op == RCH_OP_MEMSET) { uses = true; break; }
+        if (f->blocks[bi]->ins[q].op == RCH_OP_MEMCPY || f->blocks[bi]->ins[q].op == RCH_OP_MEMMOVE || f->blocks[bi]->ins[q].op == RCH_OP_MEMSET) { uses = true; break; }
     if (uses) { e->saved_reg[e->nsaved++] = RSI; e->saved_reg[e->nsaved++] = RDI; }
   }
   e->vbase = 8 * e->nsaved;
