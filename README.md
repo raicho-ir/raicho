@@ -120,3 +120,9 @@ tests/             test suites
 ## License
 
 Apache-2.0 OR MIT.
+
+## Windows host
+
+`host/windows.c` provides the Win32 host table (VirtualAlloc/VirtualProtect for the JIT, CreateThread, GetProcAddress
+resolution). Cross-build the tool with `make HOST=windows CC=x86_64-w64-mingw32-gcc` (output in `build-win/raicho.exe`);
+`raicho jit` defaults to the `x86_64-windows` target there. `tests/host_win.sh` runs it under Wine.
