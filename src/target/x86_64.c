@@ -365,7 +365,11 @@ static void lower_call(em *e, const rch_ins *in) {
   if (in->op == RCH_OP_CALL_INDIRECT) ld(e, R11, in->a, EXT_Z);
   for (k = 0; k < in->nargs; k++) {
     if (kind[k] >= 0x20 && kind[k] != 0xff) ld(e, gp[kind[k] - 0x20], in->args[k], EXT_Z);
-    else if (kind[k] != 0xff) ldx(e, kind[k] - 1, in->args[k]);
+    else if (kind[k] != 0xff) {
+      ldx(e, kind[k] - 1, in->args[k]);
+      /* Win64 variadic callees read floating-point arguments from the integer registers too */
+      if (win) ld(e, gp[k], in->args[k], EXT_Z);
+    }
   }
   if (!win) mov_ri(e, RAX, nx);
   if (in->op == RCH_OP_CALL) {
