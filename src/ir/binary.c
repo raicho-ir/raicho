@@ -148,10 +148,11 @@ bool rch_binary_write(const rch_module *m, rch_buf *out) {
 
   for (fi = 0; fi < m->nsigs; fi++) {
     const rch_sigdef *s = &m->sigs[fi];
-    rch_buf_u8(&w.sigs, s->cc);
+    rch_buf_u8(&w.sigs, s->cc | (s->fixed ? 0x80 : 0));
     rch_buf_u8(&w.sigs, s->ret);
     rch_buf_u32(&w.sigs, s->nparams);
     rch_buf_put(&w.sigs, s->params, s->nparams);
+    if (s->fixed) rch_buf_u32(&w.sigs, s->fixed - 1);
   }
 
   /* globals */
@@ -410,19 +411,26 @@ rch_module *rch_binary_load(const rch_host_t *host, const void *bytes, size_t le
   sr.p = secs[SEC_SIG].p; sr.n = secs[SEC_SIG].n; sr.pos = 0; sr.bad = false;
   nsig = r32(&sr);
   for (i = 0; i < nsig; i++) {
-    uint32_t cc = r8(&sr), ret = r8(&sr), np = r32(&sr);
+    uint32_t cc = r8(&sr), ret = r8(&sr), np = r32(&sr), fixed = 0;
+    bool va = (cc & 0x80) != 0;
+    cc &= 0x7f;
     if (sr.bad || np > sr.n - sr.pos) { VERR("V0007", "signature %u out of range", (unsigned)i); goto fail; }
     for (j = 0; j < np; j++) if (sr.p[sr.pos + j] > RCH_V128) { VERR("V0007", "bad type id in signature"); goto fail; }
     if (ret > RCH_V128 || cc > 3) { VERR("V0007", "bad signature header"); goto fail; }
     /* signatures keep the exact table order (no dedupe) */
     {
       rch_sigdef d;
-      d.cc = (uint8_t)cc; d.ret = (uint8_t)ret; d.nparams = np;
+      d.cc = (uint8_t)cc; d.ret = (uint8_t)ret; d.nparams = np; d.fixed = 0;
       d.params = rch_arena_alloc(&m->arena, np ? np : 1, 1);
       memcpy(d.params, sr.p + sr.pos, np);
       RCH_PUSH(&m->arena, m->sigs, m->nsigs, m->capsigs, d);
     }
     sr.pos += np;
+    if (va) {
+      fixed = r32(&sr) + 1;
+      if (sr.bad || fixed - 1 > np) { VERR("V0007", "bad variadic signature"); goto fail; }
+      m->sigs[m->nsigs - 1].fixed = fixed;
+    }
   }
 
   /* globals (before functions: symbols numbering is functions first, then globals) */

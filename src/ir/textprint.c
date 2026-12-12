@@ -85,6 +85,7 @@ static void psig(pr *p, const rch_sigdef *s) {
   rch_buf_str(p->o, rch_type_name(s->ret));
   rch_buf_str(p->o, " cc=");
   rch_buf_str(p->o, s->cc < 4 ? cc_n[s->cc] : "c");
+  if (s->fixed) rch_buf_printf(p->o, " va=%u", (unsigned)(s->fixed - 1));
 }
 
 static void pins(pr *p, const rch_ins *i) {
@@ -192,6 +193,7 @@ static void pfunc(pr *p, const rch_func *f) {
   rch_buf_str(o, rch_type_name(s->ret));
   rch_buf_str(o, " cc=");
   rch_buf_str(o, s->cc < 4 ? cc_n[s->cc] : "c");
+  if (s->fixed) rch_buf_printf(o, " va=%u", (unsigned)(s->fixed - 1));
   if (f->vis) rch_buf_printf(o, " vis=%s", vis_n[f->vis % 3]);
   if (f->link) rch_buf_printf(o, " link=%s", link_n[f->link % 5]);
   if (f->dll) rch_buf_printf(o, " dll=%s", dll_n[f->dll % 3]);

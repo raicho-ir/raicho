@@ -116,7 +116,7 @@ rch_status rch_v1_link_modules(rch_module *const *mods, size_t nm, rch_module **
     fmaps[mi] = rch_arena_alloc(&out->arena, (m->nfuncs + 1) * 4, 4);
     smaps[mi] = rch_arena_alloc(&out->arena, (m->nsigs + 1) * 4, 4);
     for (i = 0; i < m->nsigs; i++)
-      smaps[mi][i] = rch_sig_intern(out, m->sigs[i].cc, m->sigs[i].ret, m->sigs[i].params, m->sigs[i].nparams);
+      smaps[mi][i] = rch_sig_intern(out, m->sigs[i].cc | m->sigs[i].fixed << 8, m->sigs[i].ret, m->sigs[i].params, m->sigs[i].nparams);
   }
   for (mi = 0; mi < nm; mi++) {
     const rch_module *m = mods[mi];

@@ -443,6 +443,12 @@ static bool parse_sig_inline(parser *p, uint32_t *sigout) {
     if (is_id(c, "c")) cc = 0; else if (is_id(c, "fast")) cc = 1; else if (is_id(c, "sysv")) cc = 2;
     else if (is_id(c, "win64")) cc = 3; else { ERR(p, "P0001", c, "unknown calling convention"); return false; }
     adv(p);
+    if (is_id(cur(p), "va") && is_punct(peek(p, 1), '=')) {
+      adv(p); adv(p);
+      if (cur(p)->kind != T_NUM || cur(p)->isfloat || cur(p)->num > np) { ERR(p, "P0001", cur(p), "bad variadic fixed-parameter count"); return false; }
+      cc |= (int)(cur(p)->num + 1) << 8;
+      adv(p);
+    }
   }
   *sigout = rch_sig_intern(p->m, (unsigned)cc, (unsigned)ret, params, np);
   return true;
@@ -868,6 +874,7 @@ static bool parse_func_header(parser *p, rch_func **out, int pass, bool *has_bod
   size_t np = 0;
   int ret = RCH_VOID;
   uint8_t cc = 0, vis = 0, link = 0, dll = 0;
+  unsigned fixedn = 0;
   unsigned fl = 0;
   uint32_t sig;
   rch_func *f = NULL;
@@ -899,6 +906,11 @@ static bool parse_func_header(parser *p, rch_func **out, int pass, bool *has_bod
         else if (is_id(cur(p), "sysv")) cc = 2; else if (is_id(cur(p), "win64")) cc = 3;
         else { ERR(p, "P0001", cur(p), "unknown calling convention"); return false; }
         adv(p);
+      } else if (is_id(t, "va")) {
+        adv(p); adv(p);
+        if (cur(p)->kind != T_NUM || cur(p)->isfloat || cur(p)->num > np) { ERR(p, "P0001", cur(p), "bad variadic fixed-parameter count"); return false; }
+        fixedn = (unsigned)cur(p)->num + 1;
+        adv(p);
       } else if (is_id(t, "attrs")) {
         adv(p); adv(p);
         if (!expect(p, '[')) return false;
@@ -923,7 +935,7 @@ static bool parse_func_header(parser *p, rch_func **out, int pass, bool *has_bod
       break;
   }
   *has_body = is_punct(cur(p), '{');
-  sig = rch_sig_intern(p->m, cc, (unsigned)ret, params, np);
+  sig = rch_sig_intern(p->m, (unsigned)cc | fixedn << 8, (unsigned)ret, params, np);
   if (pass == 0) {
     f = rch_func_create(p->m, tok_cstr(p, name), sig);
     f->vis = vis; f->link = link; f->dll = dll; f->fflags = fl;

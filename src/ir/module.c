@@ -34,12 +34,15 @@ uint32_t rch_v1_module_optional_exts(const rch_module *m) { return m->opt_exts; 
 uint32_t rch_sig_intern(rch_module *m, unsigned cc, unsigned ret, const uint8_t *params, size_t n) {
   size_t i;
   rch_sigdef d;
+  uint32_t fixed = cc >> 8;
+  cc &= 0xff;
   for (i = 0; i < m->nsigs; i++) {
     rch_sigdef *s = &m->sigs[i];
-    if (s->cc == cc && s->ret == ret && s->nparams == n && (n == 0 || !memcmp(s->params, params, n)))
+    if (s->cc == cc && s->fixed == fixed && s->ret == ret && s->nparams == n && (n == 0 || !memcmp(s->params, params, n)))
       return (uint32_t)i;
   }
   d.cc = (uint8_t)cc;
+  d.fixed = fixed;
   d.ret = (uint8_t)ret;
   d.nparams = (uint32_t)n;
   d.params = rch_arena_alloc(&m->arena, n ? n : 1, 1);
@@ -345,7 +348,7 @@ rch_module *rch_module_clone(const rch_module *src) {
   m->req_exts = src->req_exts;
   m->opt_exts = src->opt_exts;
   for (i = 0; i < src->nsigs; i++)
-    rch_sig_intern(m, src->sigs[i].cc, src->sigs[i].ret, src->sigs[i].params, src->sigs[i].nparams);
+    rch_sig_intern(m, src->sigs[i].cc | src->sigs[i].fixed << 8, src->sigs[i].ret, src->sigs[i].params, src->sigs[i].nparams);
   for (i = 0; i < src->nglobals; i++) {
     const rch_global *g = &src->globals[i];
     uint32_t n = rch_v1_global_new(m, g->name, g->size, g->align);
