@@ -1,0 +1,57 @@
+; floatloop: float values that stay live across calls (callee-saved floating-point registers),
+; mixed f32/f64, a float function argument list beyond the register count, and float block arguments
+func @print_u64(i64) -> i64 cc=c link=extern_decl
+func @print_nl() -> i64 cc=c link=extern_decl
+func @print_sp() -> i64 cc=c link=extern_decl
+
+func @scale(f64, f32) -> f64 cc=c attrs=[noinline] {
+entry(%a: f64, %b: f32):
+  %bd = fpext.f64 %b
+  %r = fmul.f64 %a, %bd
+  ret %r
+}
+
+func @many(f64, f64, f64, f64, f64, f64, f64, f64, f64, f64) -> f64 cc=c attrs=[noinline] {
+entry(%a: f64, %b: f64, %c: f64, %d: f64, %e: f64, %f: f64, %g: f64, %h: f64, %i: f64, %j: f64):
+  %s1 = fadd.f64 %a, %b
+  %s2 = fadd.f64 %s1, %c
+  %s3 = fadd.f64 %s2, %d
+  %s4 = fadd.f64 %s3, %e
+  %s5 = fadd.f64 %s4, %f
+  %s6 = fadd.f64 %s5, %g
+  %s7 = fadd.f64 %s6, %h
+  %s8 = fadd.f64 %s7, %i
+  %s9 = fadd.f64 %s8, %j
+  ret %s9
+}
+
+func @loop(i64) -> f64 cc=c {
+entry(%n: i64):
+  br lp(1, 0.0, 1.0, 0.5, %n)
+lp(%k: i64, %sum: f64, %acc: f64, %w: f64, %nn: i64):
+  %kf = uitofp.f64 %k
+  %kf32 = fptrunc.f32 %kf
+  %t = call @scale(%acc, %kf32)
+  %m = call @many(%sum, %acc, %w, %t, 1.0, 2.0, 3.0, 4.0, 5.0, %kf)
+  %w2 = fmul.f64 %w, 0.99
+  %acc2 = fmul.f64 %acc, 1.01
+  %ms = fmul.f64 %m, 0.001
+  %ns = fadd.f64 %sum, %ms
+  %k2 = add.i64 %k, 1
+  %c = ule.i64 %k2, %nn
+  brif %c, lp(%k2, %ns, %acc2, %w2, %nn), done(%ns, %w2, %acc2)
+done(%r: f64, %w3: f64, %a3: f64):
+  %q = fadd.f64 %r, %w3
+  %q2 = fadd.f64 %q, %a3
+  ret %q2
+}
+
+func @main() -> i32 cc=c {
+entry():
+  %v = call @loop(50)
+  %s = fmul.f64 %v, 1000.0
+  %i = fptosi.i64 %s
+  %p = call @print_u64(%i)
+  %nl = call @print_nl()
+  ret 0
+}
