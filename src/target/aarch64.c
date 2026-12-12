@@ -46,6 +46,7 @@ typedef struct em {
   uint32_t *fn_mask;
   int8_t *vreg;        /* value -> callee-saved x19+k, or -1 */
   int8_t *fvreg;       /* floating-point value -> callee-saved d8+k, or -1 */
+  bool apple;          /* Apple arm64 ABI: stack arguments keep their natural size, variadic arguments live on the stack */
   uint32_t fsaved_mask;
   uint32_t *fn_fmask;
   uint32_t saved_mask; /* callee-saved registers this function uses */
@@ -447,24 +448,36 @@ static void epilogue(em *e) {
 
 /* --------------------------------------------------------- lowering */
 
+/* byte offset of the next stack-passed argument. AAPCS64 uses 8-byte slots; Apple packs arguments at their natural size. */
+static uint32_t stk_alloc(const em *e, uint32_t *cur, unsigned type, bool variadic) {
+  uint32_t sz = (e->apple && !variadic) ? rch_type_bytes(type) : 8, at;
+  if (sz == 0) sz = 8;
+  at = (*cur + sz - 1) / sz * sz;
+  *cur = at + sz;
+  return at;
+}
+
 static void lower_call(em *e, const rch_ins *in) {
   const rch_module *m = e->m;
   const rch_sigdef *sg;
-  uint32_t k, ng = 0, nx = 0, ns = 0, pad, si = 0;
+  uint32_t k, ng = 0, nx = 0, so = 0, pad;
   uint8_t kind[256];
+  uint32_t soff[256], ssz[256];
   if (in->op == RCH_OP_CALL) sg = &m->sigs[m->funcs[in->a]->sig]; else sg = &m->sigs[in->aux];
   if (in->nargs > 256) { e->fail = true; return; }
   for (k = 0; k < in->nargs; k++) {
     unsigned t = sg->params[k];
-    if (isf(t)) kind[k] = nx < 8 ? (uint8_t)(0x40 + nx++) : 0xff;
+    bool va = e->apple && sg->fixed && k >= sg->fixed - 1; /* Apple: variadic arguments are always on the stack */
+    if (va) kind[k] = 0xff;
+    else if (isf(t)) kind[k] = nx < 8 ? (uint8_t)(0x40 + nx++) : 0xff;
     else kind[k] = ng < 8 ? (uint8_t)(ng++) : 0xff;
-    if (kind[k] == 0xff) ns++;
+    if (kind[k] == 0xff) { soff[k] = stk_alloc(e, &so, t, va); ssz[k] = (e->apple && !va) ? rch_type_bytes(t) : 8; }
   }
-  pad = (ns * 8 + 15) & ~15u;
+  pad = (so + 15) & ~15u;
   if (pad) sub_sp(e, pad);
   for (k = 0; k < in->nargs; k++) if (kind[k] == 0xff) {
     ld(e, X9, in->args[k], EXT_Z);
-    memop(e, 0xf9000000u, 8, X9, SPR, 8 * si++);
+    st_mem(e, X9, SPR, soff[k], ssz[k]);
   }
   if (in->op == RCH_OP_CALL_INDIRECT) ld(e, X16, in->a, EXT_Z);
   for (k = 0; k < in->nargs; k++) {
@@ -827,7 +840,7 @@ static void emit_func(em *e, rch_func *f) {
   const rch_sigdef *sg = &e->m->sigs[f->sig];
   size_t start, bi, maxn = 0, q;
   int64_t cur;
-  uint32_t k, ng = 0, nx = 0, ns = 0;
+  uint32_t k, ng = 0, nx = 0, so = 0;
   e->f = f;
   e->nfix = 0;
   e->last_loc = 0;
@@ -918,14 +931,18 @@ static void emit_func(em *e, rch_func *f) {
           else memop(e, t == RCH_F32 ? 0xbd000000u : 0xfd000000u, t == RCH_F32 ? 4 : 8, (int)nx++, FP, off);
           continue;
         }
-        if (fv >= 0) { memop(e, t == RCH_F32 ? 0xbd400000u : 0xfd400000u, t == RCH_F32 ? 4 : 8, 8 + fv, FP, e->frame + 8 * (int64_t)ns++); continue; }
+        if (fv >= 0) { memop(e, t == RCH_F32 ? 0xbd400000u : 0xfd400000u, t == RCH_F32 ? 4 : 8, 8 + fv, FP, e->frame + (int64_t)stk_alloc(e, &so, t, false)); continue; }
       } else if (ng < 8) {
         if (vr >= 0) mov_rr(e, vr, (int)ng++); else st_mem(e, (int)ng++, FP, off, tbytes(t));
         continue;
       }
-      if (vr >= 0) { memop(e, 0xf9400000u, 8, vr, FP, e->frame + 8 * (int64_t)ns++); continue; }
-      memop(e, 0xf9400000u, 8, X9, FP, e->frame + 8 * (int64_t)ns++);
-      memop(e, 0xf9000000u, 8, X9, FP, off);
+      {
+        unsigned nb = (e->apple && tbytes(t)) ? tbytes(t) : 8;
+        int64_t so_ = e->frame + (int64_t)stk_alloc(e, &so, t, false);
+        if (vr >= 0) { ld_mem(e, vr, FP, so_, nb, EXT_Z); continue; }
+        ld_mem(e, X9, FP, so_, nb, EXT_Z);
+        memop(e, 0xf9000000u, 8, X9, FP, off);
+      }
     }
   }
   (void)sg;
@@ -1021,7 +1038,7 @@ rch_status rch_aarch64_emit(rch_module *m, int os, unsigned options, rch_obj **o
   }
   o = rch_obj_new(m->host, ARCH_AARCH64, os);
   if (!o) return RCH_ERR_NOMEM;
-  e->m = m; e->o = o; e->dl = dl;
+  e->m = m; e->o = o; e->dl = dl; e->apple = os == OS_MACOS;
   e->text_sec = rch_obj_add_section(o, ".text", SEC_TEXT, SECF_READ | SECF_EXEC | SECF_ALLOC, 16);
   e->fsym = rch_arena_alloc(&m->arena, (m->nfuncs + 1) * sizeof(int32_t), 4);
   e->gsym = rch_arena_alloc(&m->arena, (m->nglobals + 1) * sizeof(int32_t), 4);
