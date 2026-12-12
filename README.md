@@ -44,7 +44,7 @@ Input format (text or binary) is detected from the file contents.
 | AArch64 backend (`aarch64-linux`, ELF objects) | implemented: slot-based selector; hot integer values share x19-x28 and hot floating-point values d8-d15 (interval assignment, CFI for saved registers); verified under qemu-aarch64 |
 | RISC-V 64 backend (`riscv64-linux`, ELF objects) | implemented: same selector; hot integer values share s1-s11 and floating-point values fs0-fs11; verified under qemu-riscv64 |
 | Windows host (`host/windows.c`, mingw + Wine tested) | done |
-| macOS host, Mach-O objects (`x86_64-macos`, `aarch64-macos`; link with clang/ld, no built-in linker, no TLS/unwind/DWARF) | done; samples linked and run on macOS CI |
+| macOS host, Mach-O objects (`x86_64-macos`, `aarch64-macos`; link with clang/ld, no built-in linker, no TLS/unwind/DWARF; Apple arm64 stack packing and stack-only variadics implemented) | done; samples linked and run on macOS CI |
 | RSL / BURS instruction selection generator, linear-scan register allocation | not implemented (only the simple assignment below) |
 | Module linker (`raicho link`) | done |
 | DWARF 5 line table, compile unit and function DIEs (ELF) | done; variables and types are not described |
@@ -65,7 +65,7 @@ The library now links `-lm` (the interpreter uses libm for sqrt and rounding).
 Each IR value owns an 8-byte stack slot. An instruction loads its operands into
 fixed scratch registers, computes, and stores the result truncated to the value's
 width; loads always extend to 64 bits. On top of that, the most-used integer
-values of a function (weighted by loop depth) live in registers: callee-saved
+values of a function (weighted by loop depth) live in registers (floating-point values use xmm8-xmm11 where their live range contains no call; Win64 keeps them in memory): callee-saved
 rbx and r12-r15 anywhere, and caller-saved r8-r11 for values whose live range
 contains no call, memcpy/memset or atomic read-modify-write. Values whose live
 intervals (block order, stretched over loops) do not overlap share a register;
