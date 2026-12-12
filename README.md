@@ -41,9 +41,10 @@ Input format (text or binary) is detected from the file contents.
 | COFF/AMD64 object writer, `x86_64-windows` target (Win64 ABI, `.pdata`/`.xdata` unwind data, DWARF line table with SECREL32) | done; objects are checked with llvm-objdump/llvm-readobj and linked with lld-link, but never executed on Windows |
 | Executable images: `raicho exe -F elf\|pe\|mz` (modules are merged with the module linker, then one object is linked: ELF64 static ET_EXEC, PE32+ console with kernel32 / `lib.dll!name` imports and `.pdata`, DOS MZ) | ELF runs natively (static ELF for aarch64-linux and riscv64-linux too, run under qemu-user; PE and MZ stay x86-64 only); PE runs under Wine 9 (all samples, exit codes, kernel32 imports; `tests/os.sh`); MZ runs under DOSBox but is only a 16-bit stub that prints a message and exits with status 1 (real mode cannot run 64-bit code). Not tested on real Windows or DOS |
 | Built-in runtime helpers `rt_write` / `rt_exit` for executables (Linux syscalls, kernel32 on Windows) | done; see `samples/` |
-| AArch64 backend (`aarch64-linux`, ELF objects) | implemented: simple slot-based selector, no register allocation; verified under qemu-aarch64 |
-| RISC-V 64 backend (`riscv64-linux`, ELF objects) | implemented: same baseline selector; verified under qemu-riscv64 |
-| Windows/macOS hosts | not implemented |
+| AArch64 backend (`aarch64-linux`, ELF objects) | implemented: slot-based selector; hot integer values share x19-x28 (interval assignment, CFI for saved registers); verified under qemu-aarch64 |
+| RISC-V 64 backend (`riscv64-linux`, ELF objects) | implemented: same selector; hot integer values share s1-s11; verified under qemu-riscv64 |
+| Windows host (`host/windows.c`, mingw + Wine tested) | done |
+| macOS host / Mach-O | not implemented |
 | RSL / BURS instruction selection generator, linear-scan register allocation | not implemented (only the simple assignment below) |
 | Module linker (`raicho link`) | done |
 | DWARF 5 line table, compile unit and function DIEs (ELF) | done; variables and types are not described |
