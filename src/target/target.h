@@ -8,6 +8,7 @@ typedef struct lrow { size_t off; uint32_t loc; } lrow;
 
 bool rch_is_local_sym(const rch_module *m, uint32_t s);
 rch_status rch_emit_globals(rch_module *m, rch_obj *o, int os, int32_t *fsym, int32_t *gsym, rch_diag_list *dl);
+uint32_t rch_assign_callee_saved(rch_module *mod, rch_func *f, const uint8_t *isconst, unsigned nregs, int8_t *vreg);
 void rch_emit_dwarf(rch_module *m, rch_obj *o, int os, int32_t text_sec, const int32_t *fsym, const lrow *lines, size_t nlines, size_t code_len);
 rch_status rch_aarch64_emit(rch_module *m, int os, unsigned options, rch_obj **out, rch_diag_list *dl);
 rch_status rch_riscv64_emit(rch_module *m, int os, unsigned options, rch_obj **out, rch_diag_list *dl);
