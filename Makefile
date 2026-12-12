@@ -22,6 +22,8 @@ else ifeq ($(UNAME_S),Darwin)
 HOSTSRC := host/macos.c
 else
 HOSTSRC := host/windows.c
+LDLIBS  := -lm
+EXE := .exe
 endif
 
 LIBSRC  := $(wildcard src/core/*.c src/ir/*.c src/verify/*.c src/opt/*.c \
@@ -59,7 +61,7 @@ gen: $(B)/rchgen
 aliases:
 	sh tools/genaliases.sh
 
-check: build/raicho
+check: $(B)/raicho$(EXE)
 	sh tests/run.sh
 	sh tests/native.sh
 	sh tests/native_a64.sh
