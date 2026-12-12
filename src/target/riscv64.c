@@ -892,7 +892,7 @@ static void emit_func(em *e, rch_func *f) {
     }
   }
   e->vreg = rch_arena_alloc(&e->m->arena, f->nvals + 1, 1);
-  e->saved_mask = rch_assign_callee_saved(e->m, (rch_func *)f, e->isconst, NSAVED, e->vreg);
+  e->saved_mask = rch_assign_callee_saved(e->m, (rch_func *)f, e->isconst, NSAVED, e->vreg, false);
   cur = 16 + 8 * (int64_t)f->nvals;
   for (q = 0; q < f->nslots; q++) {
     uint32_t al = f->slots[q].align ? f->slots[q].align : 1;

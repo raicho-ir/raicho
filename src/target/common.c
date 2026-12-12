@@ -206,8 +206,9 @@ static void w_use(void *c, uint32_t *v) {
 /* Give the most used integer values one of nregs callee-saved registers (vreg[v] = index, or -1).
  * Values share a register when their live intervals (in block order, stretched over loops and
  * back to the branches that feed block arguments) do not overlap. Callee-saved registers survive
- * calls, so no clobber analysis is needed. Returns a mask of the register indices used. */
-uint32_t rch_assign_callee_saved(rch_module *mod, rch_func *f, const uint8_t *isconst, unsigned nregs, int8_t *vreg) {
+ * calls, so no clobber analysis is needed. floats selects the floating-point values instead of the
+ * integer ones (a separate register file). Returns a mask of the register indices used. */
+uint32_t rch_assign_callee_saved(rch_module *mod, rch_func *f, const uint8_t *isconst, unsigned nregs, int8_t *vreg, bool floats) {
   size_t bi, q, nv = f->nvals;
   uint64_t *w = rch_arena_alloc(&mod->arena, (nv + 1) * 8, 8);
   uint32_t *lo = rch_arena_alloc(&mod->arena, (nv + 1) * 4, 4);
@@ -302,7 +303,7 @@ uint32_t rch_assign_callee_saved(rch_module *mod, rch_func *f, const uint8_t *is
     int placed = 0;
     for (v = 0; v < nv; v++) {
       unsigned t = f->vtype[v];
-      if (done[v] || isconst[v] || t == RCH_F32 || t == RCH_F64 || w[v] <= bw || lo[v] > hi[v]) continue;
+      if (done[v] || isconst[v] || ((t == RCH_F32 || t == RCH_F64) != floats) || w[v] <= bw || lo[v] > hi[v]) continue;
       bw = w[v]; best = v + 1;
     }
     if (!best) break;
