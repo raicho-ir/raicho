@@ -8,6 +8,8 @@ static rch_target t_x86_64_linux = {"x86_64-linux", ARCH_X86_64, OS_LINUX};
 static rch_target t_aarch64_linux = {"aarch64-linux", ARCH_AARCH64, OS_LINUX};
 static rch_target t_riscv64_linux = {"riscv64-linux", ARCH_RISCV64, OS_LINUX};
 static rch_target t_x86_64_windows = {"x86_64-windows", ARCH_X86_64, OS_WINDOWS};
+static rch_target t_x86_64_macos = {"x86_64-macos", ARCH_X86_64, OS_MACOS};
+static rch_target t_aarch64_macos = {"aarch64-macos", ARCH_AARCH64, OS_MACOS};
 
 rch_target *rch_v1_target_get(const char *name) {
   if (!name) return NULL;
@@ -15,6 +17,10 @@ rch_target *rch_v1_target_get(const char *name) {
     return &t_x86_64_linux;
   if (!strcmp(name, "x86_64-windows") || !strcmp(name, "x86_64-pc-windows-msvc") || !strcmp(name, "x86_64-w64-mingw32"))
     return &t_x86_64_windows;
+  if (!strcmp(name, "x86_64-macos") || !strcmp(name, "x86_64-apple-darwin") || !strcmp(name, "x86_64-darwin"))
+    return &t_x86_64_macos;
+  if (!strcmp(name, "aarch64-macos") || !strcmp(name, "arm64-macos") || !strcmp(name, "aarch64-apple-darwin") || !strcmp(name, "arm64-apple-darwin"))
+    return &t_aarch64_macos;
   if (!strcmp(name, "aarch64-linux") || !strcmp(name, "aarch64-unknown-linux-gnu") || !strcmp(name, "aarch64") || !strcmp(name, "arm64-linux"))
     return &t_aarch64_linux;
   if (!strcmp(name, "riscv64-linux") || !strcmp(name, "riscv64-unknown-linux-gnu") || !strcmp(name, "riscv64"))

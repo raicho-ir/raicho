@@ -969,8 +969,8 @@ rch_status rch_aarch64_emit(rch_module *m, int os, unsigned options, rch_obj **o
   size_t i;
   (void)options;
   memset(e, 0, sizeof *e);
-  if (os != OS_LINUX) {
-    rch_diag_add(dl, "E0001", RCH_SEV_ERROR, -1, -1, -1, "the AArch64 backend only supports Linux");
+  if (os != OS_LINUX && os != OS_MACOS) {
+    rch_diag_add(dl, "E0001", RCH_SEV_ERROR, -1, -1, -1, "the AArch64 backend only supports Linux and macOS");
     return RCH_ERR_SELECT;
   }
   o = rch_obj_new(m->host, ARCH_AARCH64, os);
@@ -996,9 +996,11 @@ rch_status rch_aarch64_emit(rch_module *m, int os, unsigned options, rch_obj **o
     emit_func(e, f);
     if (e->fail) { rch_v1_obj_free(o); return RCH_ERR_SELECT; }
   }
-  emit_ehframe(e);
-  rch_emit_dwarf(e->m, e->o, OS_LINUX, e->text_sec, e->fsym, e->lines, e->nlines, e->code->len);
-  rch_obj_add_section(o, ".note.GNU-stack", SEC_NOTE_STACK, 0, 1);
+  if (os == OS_LINUX) {
+    emit_ehframe(e);
+    rch_emit_dwarf(e->m, e->o, OS_LINUX, e->text_sec, e->fsym, e->lines, e->nlines, e->code->len);
+    rch_obj_add_section(o, ".note.GNU-stack", SEC_NOTE_STACK, 0, 1);
+  }
   *out = o;
   return RCH_OK;
 }

@@ -1409,9 +1409,9 @@ rch_status rch_x86_64_emit(rch_module *m, int os, unsigned options, rch_obj **ou
     emit_func(e, f);
     if (e->fail) { rch_v1_obj_free(o); return RCH_ERR_SELECT; }
   }
-  if (os == OS_WINDOWS) emit_pdata(e); else emit_ehframe(e);
-  rch_emit_dwarf(e->m, e->o, e->os, e->text_sec, e->fsym, e->lines, e->nlines, e->code->len);
-  rch_obj_add_section(o, ".note.GNU-stack", SEC_NOTE_STACK, 0, 1);
+  if (os == OS_WINDOWS) emit_pdata(e); else if (os == OS_LINUX) emit_ehframe(e);
+  if (os != OS_MACOS) rch_emit_dwarf(e->m, e->o, e->os, e->text_sec, e->fsym, e->lines, e->nlines, e->code->len);
+  if (os == OS_LINUX) rch_obj_add_section(o, ".note.GNU-stack", SEC_NOTE_STACK, 0, 1);
   *out = o;
   return RCH_OK;
 }
