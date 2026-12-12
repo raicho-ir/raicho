@@ -1,0 +1,19 @@
+; Apple arm64 ABI interop: 32-bit arguments beyond the register count are packed at their natural size on the
+; stack, and variadic arguments (snprintf's "%d %f") always go on the stack. Linked against C by tests/macho.sh.
+func @csum(i32, i32, i32, i32, i32, i32, i32, i32, i32, i32) -> i64 cc=c link=extern_decl
+func @snprintf(ptr, i64, ptr, i32, f64) -> i32 cc=c va=3 link=extern_decl
+global @fmt: [8 x i8] const align=1 = bytes("2564202566000000")
+global @buf: [64 x i8] align=16
+
+func @t() -> i64 cc=c {
+entry():
+  %s = call @csum(1, 2, 3, 4, 5, 6, 7, 8, 9, 10)
+  %b = globaladdr @buf
+  %f = globaladdr @fmt
+  %r = call @snprintf(%b, 64, %f, 7, 0x3ff8000000000000)
+  %p = ptradd %b, 4
+  %c = load.i8 %p
+  %z = zext.i64 %c
+  %o = add.i64 %s, %z
+  ret %o
+}

@@ -14,6 +14,13 @@ for spec in aarch64:arm64 x86_64:x86_64; do
     [ -n "$LD" ] || LD=$(command -v ld64.lld || true)
     [ -n "$LD" ] || { echo "macho: skip (no Mach-O linker)"; exit 0; }
   fi
+  # ABI interop with C: stack argument packing (Apple arm64) and variadic calls
+  n=$((n+1))
+  if $B cc tests/macho_abi.rcht -t $t-macos -o $T/abi.o; then
+    if [ "$os" = Darwin ]; then
+      clang -arch $arch $T/abi.o tests/macho_abi.c -o $T/abi 2>$T/err && [ "$($T/abi)" = 108 ] || { echo "FAIL $t: C ABI interop"; head -3 $T/err; bad=$((bad+1)); }
+    fi
+  else echo "FAIL $t: cc macho_abi"; bad=$((bad+1)); fi
   for src in samples/*.rcht; do
     name=$(basename $src .rcht)
     [ $name = print ] || [ $name = tls ] && continue
