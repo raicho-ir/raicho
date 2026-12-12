@@ -85,6 +85,8 @@ jobs:
         run: |
           sh tests/run.sh
           sh tests/roundtrip.sh
+      - name: Mach-O objects linked with clang and run (arm64, x86_64 if Rosetta is present)
+        run: sh tests/macho.sh
       - name: Object emission for every target
         run: |
           for t in x86_64-linux x86_64-windows aarch64-linux riscv64-linux; do

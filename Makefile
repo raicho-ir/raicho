@@ -74,6 +74,7 @@ check: $(B)/raicho$(EXE)
 	sh tests/host_win.sh
 	sh tests/vararg_cross.sh
 	sh tests/roundtrip.sh
+	sh tests/macho.sh
 	sh samples/run.sh
 	sh tests/os.sh
 
