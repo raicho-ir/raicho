@@ -781,7 +781,7 @@ static bool parse_global(parser *p, int pass) {
   if (!expect(p, ']')) return false;
   for (;;) {
     t = cur(p);
-    if (t->kind == T_ID && is_punct(peek(p, 1), '=') && !(is_id(t, "bytes"))) {
+    if (t->kind == T_ID && is_punct(peek(p, 1), '=') && !is_id(t, "bytes") && !is_id(t, "const")) {
       if (is_id(t, "align")) {
         adv(p); adv(p);
         if (cur(p)->kind != T_NUM) { ERR(p, "P0001", cur(p), "expected number"); return false; }

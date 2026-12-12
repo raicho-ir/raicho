@@ -71,6 +71,7 @@ check: build/raicho
 	sh tests/exe_cross.sh
 	sh tests/host_win.sh
 	sh tests/vararg_cross.sh
+	sh tests/roundtrip.sh
 	sh samples/run.sh
 	sh tests/os.sh
 
