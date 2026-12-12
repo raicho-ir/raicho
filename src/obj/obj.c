@@ -58,7 +58,7 @@ rch_status rch_v1_obj_write(const rch_obj *o, rch_write_cb cb, void *ctx) {
   bool ok;
   int rc;
   rch_buf_init(&b, o->host);
-  ok = o->os == OS_WINDOWS ? rch_coff_write(o, &b) : rch_elf_write(o, &b);
+  ok = o->os == OS_WINDOWS ? rch_coff_write(o, &b) : o->os == OS_MACOS ? rch_macho_write(o, &b) : rch_elf_write(o, &b);
   if (!ok || b.failed) { rch_buf_free(&b); return RCH_ERR_OBJ; }
   rc = cb(ctx, b.data, b.len);
   rch_buf_free(&b);
@@ -74,6 +74,7 @@ rch_status rch_v1_obj_write_exe(const rch_obj *o, int format, const char *entry,
   rch_buf_init(&b, o ? o->host : rch_v1_host_default());
   if (format == RCH_EXE_MZ) ok = rch_exe_write_mz(&b);
   else if (!o || (format != RCH_EXE_ELF && format != RCH_EXE_PE)) { rch_buf_free(&b); return RCH_ERR_ARG; }
+  else if (o->os == OS_MACOS) { if (err && errn) snprintf(err, errn, "macOS objects cannot be linked here: link the .o with the system linker (clang/ld)"); rch_buf_free(&b); return RCH_ERR_TARGET; }
   else if (o->arch != ARCH_X86_64 && format != RCH_EXE_ELF) { if (err && errn) snprintf(err, errn, "only x86-64 objects can be linked into PE images"); rch_buf_free(&b); return RCH_ERR_TARGET; }
   else ok = rch_exe_link_elf_pe(o, format == RCH_EXE_PE ? 1 : 0, entry, &b, err, errn) != 0;
   if (!ok || b.failed) { rch_buf_free(&b); return RCH_ERR_LINK; }

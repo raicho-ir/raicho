@@ -75,6 +75,7 @@ struct rch_obj {
 #define ARCH_RISCV64 2
 #define OS_LINUX 0
 #define OS_WINDOWS 1
+#define OS_MACOS 2
 
 rch_obj *rch_obj_new(const rch_host_t *host, int arch, int os);
 int32_t rch_obj_add_section(rch_obj *o, const char *name, rch_seckind kind, uint32_t flags, uint32_t align);
@@ -86,6 +87,7 @@ void rch_obj_add_reloc(rch_obj *o, int32_t sec, uint64_t off, obj_reloc_kind kin
 
 bool rch_elf_write(const rch_obj *o, rch_buf *out);
 bool rch_coff_write(const rch_obj *o, rch_buf *out);
+bool rch_macho_write(const rch_obj *o, rch_buf *out);
 int rch_exe_link_elf_pe(const rch_obj *o, int fmt, const char *entry, rch_buf *out, char *err, size_t errn);
 bool rch_exe_write_mz(rch_buf *out);
 
