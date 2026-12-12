@@ -1,5 +1,5 @@
 ; variadic call: sprintf("%d %f", x, 1.5) must receive the double (jit test; expects "ok 53" = the digit 5)
-func @sprintf(ptr, ptr, i64, f64) -> i32 cc=c link=extern_decl
+func @sprintf(ptr, ptr, i64, f64) -> i32 cc=c va=2 link=extern_decl
 global @fmt: [8 x i8] const align=1 = bytes("2564202566000000")
 global @buf: [64 x i8] align=16
 func @t(i64) -> i64 cc=c {

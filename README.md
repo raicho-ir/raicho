@@ -126,3 +126,11 @@ Apache-2.0 OR MIT.
 `host/windows.c` provides the Win32 host table (VirtualAlloc/VirtualProtect for the JIT, CreateThread, GetProcAddress
 resolution). Cross-build the tool with `make HOST=windows CC=x86_64-w64-mingw32-gcc` (output in `build-win/raicho.exe`);
 `raicho jit` defaults to the `x86_64-windows` target there. `tests/host_win.sh` runs it under Wine.
+
+## Variadic calls
+
+A signature may carry `va=N` (`func @sprintf(ptr, ptr, i64, f64) -> i32 cc=c va=2`, also on indirect-call signatures):
+the first N parameters are fixed, the rest are variadic. The signature lists every argument of the call site,
+so each distinct call shape uses its own declaration or `call_indirect` signature. It matters on RISC-V (LP64D passes
+variadic floating-point arguments in integer registers); Win64 always mirrors the first four floating-point arguments in
+integer registers, SysV sets `al`, AArch64 Linux needs nothing. `tests/vararg_cross.sh` checks it against libc under qemu.
