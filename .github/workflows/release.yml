@@ -8,7 +8,8 @@ permissions:
   contents: write
 
 jobs:
-  release:
+  linux:
+    name: Linux x86-64 (full check)
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -18,22 +19,71 @@ jobs:
           sudo apt-get install -y --no-install-recommends \
             gcc-aarch64-linux-gnu libc6-dev-arm64-cross \
             gcc-riscv64-linux-gnu libc6-dev-riscv64-cross \
+            gcc-mingw-w64-x86-64 wine64 \
             qemu-user lld python3
       - name: Build and test
         run: |
           make -j"$(nproc)"
           make check
+      - name: Package Linux
+        run: |
+          set -e
+          name="raicho-${GITHUB_REF_NAME}-linux-x86_64"
+          mkdir -p "dist/${name}"
+          cp build/raicho build/libraicho.a README.md LICENSE LICENSE-APACHE LICENSE-MIT "dist/${name}/"
+          cp -r include samples "dist/${name}/"
+          tar -C dist -czf "dist/${name}.tar.gz" "${name}"
+      - name: Package Windows (cross-built)
+        run: |
+          set -e
+          name="raicho-${GITHUB_REF_NAME}-windows-x86_64"
+          mkdir -p "dist/${name}"
+          cp build-win/raicho.exe build-win/libraicho.a README.md LICENSE LICENSE-APACHE LICENSE-MIT "dist/${name}/"
+          cp -r include samples "dist/${name}/"
+          (cd dist && zip -qr "${name}.zip" "${name}")
+      - uses: actions/upload-artifact@v4
+        with:
+          name: linux-windows
+          path: |
+            dist/*.tar.gz
+            dist/*.zip
+
+  macos:
+    name: macOS
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build and test
+        run: |
+          make -j"$(sysctl -n hw.ncpu)"
+          sh tests/run.sh
+          sh tests/roundtrip.sh
       - name: Package
         run: |
           set -e
-          tag="${GITHUB_REF_NAME}"
-          name="raicho-${tag}-linux-x86_64"
+          arch="$(uname -m)"
+          name="raicho-${GITHUB_REF_NAME}-macos-${arch}"
           mkdir -p "dist/${name}"
           cp build/raicho build/libraicho.a README.md LICENSE LICENSE-APACHE LICENSE-MIT "dist/${name}/"
-          cp -r include "dist/${name}/include"
-          cp -r samples "dist/${name}/samples"
+          cp -r include samples "dist/${name}/"
           tar -C dist -czf "dist/${name}.tar.gz" "${name}"
-          git archive --format=zip --prefix="raicho-${tag}/" -o "dist/raicho-${tag}-source.zip" HEAD
+      - uses: actions/upload-artifact@v4
+        with:
+          name: macos
+          path: dist/*.tar.gz
+
+  publish:
+    needs: [linux, macos]
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          path: dist
+          merge-multiple: true
+      - name: Checksums and source archive
+        run: |
+          git archive --format=zip --prefix="raicho-${GITHUB_REF_NAME}/" -o "dist/raicho-${GITHUB_REF_NAME}-source.zip" HEAD
           (cd dist && sha256sum *.tar.gz *.zip > SHA256SUMS)
       - name: Publish release
         env:
