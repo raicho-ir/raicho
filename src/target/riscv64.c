@@ -453,7 +453,8 @@ static void lower_call(em *e, const rch_ins *in) {
   if (in->nargs > 256) { e->fail = true; return; }
   for (k = 0; k < in->nargs; k++) {
     unsigned t = sg->params[k];
-    if (isf(t)) kind[k] = nx < 8 ? (uint8_t)(0x40 + nx++) : 0xff;
+    bool vararg = sg->fixed && k >= sg->fixed - 1; /* LP64D: variadic arguments use the integer convention */
+    if (isf(t) && !vararg) kind[k] = nx < 8 ? (uint8_t)(0x40 + nx++) : 0xff;
     else kind[k] = ng < 8 ? (uint8_t)(ng++) : 0xff;
     if (kind[k] == 0xff) ns++;
   }
