@@ -61,7 +61,7 @@ jobs:
         with:
           msystem: MINGW64
           update: false
-          install: make mingw-w64-x86_64-gcc
+          install: make diffutils mingw-w64-x86_64-gcc
       - name: Build
         run: make -j4
       - name: IR tests
