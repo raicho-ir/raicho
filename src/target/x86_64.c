@@ -56,6 +56,7 @@ typedef struct em {
   size_t nlines, caplines;
   uint32_t last_loc;
   int8_t *vreg;           /* value -> callee-saved register, or -1 */
+  int8_t *fvreg;          /* floating-point value -> xmm8..xmm11 (call-free live ranges only), or -1 */
   uint8_t *isconst;       /* value defined by an integer constant: rematerialised instead of loaded */
   uint64_t *ival;
   int nsaved;
@@ -162,6 +163,11 @@ static void ld(em *e, int reg, uint32_t v, int ext) {
   unsigned nb = tbytes(e->f->vtype[v]);
   int r = e->vreg[v];
   if (e->isconst[v]) { mov_ri(e, reg, cval(e, v, ext)); return; }
+  if (e->fvreg[v] >= 0) { /* raw bits of a value held in xmm8+: movq / movd */
+    op_r(e, 0x66, nb == 8, 0x0f7e, 2, e->fvreg[v], reg);
+    if (nb == 4 && ext) op_r(e, 0, 1, 0x63, 1, reg, reg);
+    return;
+  }
   if (r < 0) { ld_mem(e, reg, RBP, voff(e, v), nb, ext); return; }
   switch (nb) {
     case 1: op_r(e, 0, ext ? 1 : 0, ext ? 0x0fbe : 0x0fb6, 2, reg, r); break;
@@ -174,11 +180,13 @@ static void ld(em *e, int reg, uint32_t v, int ext) {
 /* full 8-byte copies, used for block-argument moves */
 static void ldq(em *e, int reg, uint32_t v) {
   if (e->isconst[v]) mov_ri(e, reg, cval(e, v, 0));
+  else if (e->fvreg[v] >= 0) op_r(e, 0x66, 1, 0x0f7e, 2, e->fvreg[v], reg);
   else if (e->vreg[v] >= 0) alu(e, 0x89, reg, e->vreg[v]);
   else op_m(e, 0, 1, 0x8b, 1, reg, RBP, voff(e, v));
 }
 static void stq(em *e, uint32_t v, int reg) {
-  if (e->vreg[v] >= 0) alu(e, 0x89, e->vreg[v], reg);
+  if (e->fvreg[v] >= 0) op_r(e, 0x66, 1, 0x0f6e, 2, e->fvreg[v], reg);
+  else if (e->vreg[v] >= 0) alu(e, 0x89, e->vreg[v], reg);
   else op_m(e, 0, 1, 0x89, 1, reg, RBP, voff(e, v));
 }
 
@@ -192,14 +200,17 @@ static void st_mem(em *e, int base, int32_t off, int reg, unsigned bytes) {
 }
 
 static void st(em *e, uint32_t v, int reg) {
+  if (e->fvreg[v] >= 0) { op_r(e, 0x66, 1, 0x0f6e, 2, e->fvreg[v], reg); return; }
   if (e->vreg[v] >= 0) alu(e, 0x89, e->vreg[v], reg);
   else st_mem(e, RBP, voff(e, v), reg, tbytes(e->f->vtype[v]));
 }
 
 static void ldx(em *e, int x, uint32_t v) { /* xmm load of f32/f64 value */
+  if (e->fvreg[v] >= 0) { if (x != e->fvreg[v]) op_r(e, 0, 0, 0x0f28, 2, x, e->fvreg[v]); return; } /* movaps */
   op_m(e, e->f->vtype[v] == RCH_F32 ? 0xf3 : 0xf2, 0, 0x0f10, 2, x, RBP, voff(e, v));
 }
 static void stx(em *e, uint32_t v, int x) {
+  if (e->fvreg[v] >= 0) { if (x != e->fvreg[v]) op_r(e, 0, 0, 0x0f28, 2, e->fvreg[v], x); return; }
   op_m(e, e->f->vtype[v] == RCH_F32 ? 0xf3 : 0xf2, 0, 0x0f11, 2, x, RBP, voff(e, v));
 }
 
@@ -259,12 +270,18 @@ static void sym_addr(em *e, int reg, uint32_t s) {
 /* ---------------------------------------------------------- lowering */
 
 /* A value location: a register (reg >= 0) or an rbp-relative slot. */
-typedef struct { int reg; int32_t off; uint64_t imm; } vloc; /* reg == -2: the constant imm */
+typedef struct { int reg; int xr; int32_t off; uint64_t imm; } vloc; /* reg == -2: the constant imm; xr >= 0: xmm register */
 
-static bool vloc_eq(vloc a, vloc b) { if (a.reg == -2 || b.reg == -2) return false; return a.reg >= 0 ? a.reg == b.reg : (b.reg < 0 && a.off == b.off); }
+static bool vloc_eq(vloc a, vloc b) { if (a.reg == -2 || b.reg == -2) return false; if (a.xr >= 0 || b.xr >= 0) return a.xr == b.xr; return a.reg >= 0 ? a.reg == b.reg : (b.reg < 0 && a.off == b.off); }
 
 static void vloc_move(em *e, vloc d, vloc s) {
   if (vloc_eq(d, s)) return;
+  if (d.xr >= 0 || s.xr >= 0) { /* raw 64-bit moves involving an xmm register */
+    if (d.xr >= 0 && s.xr >= 0) op_r(e, 0, 0, 0x0f28, 2, d.xr, s.xr);
+    else if (d.xr >= 0) { if (s.reg >= 0) movq_xr(e, d.xr, s.reg); else op_m(e, 0xf3, 0, 0x0f7e, 2, d.xr, RBP, s.off); } /* movq xmm, m64 */
+    else { if (d.reg >= 0) op_r(e, 0x66, 1, 0x0f7e, 2, s.xr, d.reg); else op_m(e, 0x66, 0, 0x0fd6, 2, s.xr, RBP, d.off); } /* movq m64, xmm */
+    return;
+  }
   if (s.reg == -2) {
     if (d.reg >= 0) mov_ri(e, d.reg, s.imm);
     else if (fits32(s.imm)) { op_m(e, 0, 1, 0xc7, 1, 0, RBP, d.off); u32(e, (uint32_t)s.imm); }
@@ -293,9 +310,9 @@ static void edge_moves(em *e, const rch_edge *ed) {
   }
   for (k = 0; k < n; k++) {
     uint32_t a = ed->args[k], d = ed->to->argv[k];
-    src[k].reg = e->vreg[a]; src[k].off = e->vreg[a] >= 0 ? 0 : voff(e, a); src[k].imm = 0;
+    src[k].reg = e->vreg[a]; src[k].off = e->vreg[a] >= 0 ? 0 : voff(e, a); src[k].imm = 0; src[k].xr = e->fvreg[a];
     if (e->isconst[a]) { src[k].reg = -2; src[k].imm = cval(e, a, 0); }
-    dst[k].reg = e->vreg[d]; dst[k].off = e->vreg[d] >= 0 ? 0 : voff(e, d); dst[k].imm = 0;
+    dst[k].reg = e->vreg[d]; dst[k].off = e->vreg[d] >= 0 ? 0 : voff(e, d); dst[k].imm = 0; dst[k].xr = e->fvreg[d];
     pend[k] = !vloc_eq(src[k], dst[k]);
     left += pend[k];
   }
@@ -315,7 +332,7 @@ static void edge_moves(em *e, const rch_edge *ed) {
       vloc tmp;
       uint32_t z;
       for (k = 0; k < n && !pend[k]; k++) {}
-      tmp.reg = -1; tmp.off = e->scratch_off; tmp.imm = 0;
+      tmp.reg = -1; tmp.xr = -1; tmp.off = e->scratch_off; tmp.imm = 0;
       vloc_move(e, tmp, dst[k]);
       for (z = 0; z < n; z++) if (pend[z] && vloc_eq(src[z], dst[k])) src[z] = tmp;
     }
@@ -721,7 +738,8 @@ static bool lower_ins(em *e, const rch_ins *in, uint32_t bi, uint32_t nblocks) {
     case RCH_OP_FADD: case RCH_OP_FSUB: case RCH_OP_FMUL: case RCH_OP_FDIV: {
       uint32_t opc = in->op == RCH_OP_FADD ? 0x0f58 : in->op == RCH_OP_FSUB ? 0x0f5c : in->op == RCH_OP_FMUL ? 0x0f59 : 0x0f5e;
       ldx(e, 0, in->a);
-      op_m(e, t == RCH_F32 ? 0xf3 : 0xf2, 0, opc, 2, 0, RBP, voff(e, in->b));
+      if (e->fvreg[in->b] >= 0) op_r(e, t == RCH_F32 ? 0xf3 : 0xf2, 0, opc, 2, 0, e->fvreg[in->b]);
+      else op_m(e, t == RCH_F32 ? 0xf3 : 0xf2, 0, opc, 2, 0, RBP, voff(e, in->b));
       canon_f(e, t);
       stx(e, in->res, 0);
       return true;
@@ -737,7 +755,8 @@ static bool lower_ins(em *e, const rch_ins *in, uint32_t bi, uint32_t nblocks) {
       uint32_t x = in->op == RCH_OP_FCMP_LT || in->op == RCH_OP_FCMP_LE ? in->b : in->a;
       uint32_t y = x == in->a ? in->b : in->a;
       ldx(e, 0, x);
-      op_m(e, pfx, 0, 0x0f2e, 2, 0, RBP, voff(e, y));
+      if (e->fvreg[y] >= 0) op_r(e, pfx, 0, 0x0f2e, 2, 0, e->fvreg[y]);
+      else op_m(e, pfx, 0, 0x0f2e, 2, 0, RBP, voff(e, y));
       switch (in->op) {
         case RCH_OP_FCMP_EQ:
           op_r(e, 0, 0, 0x0f90u + CC_E, 2, 0, RAX);
@@ -975,6 +994,8 @@ static void pick_regs(em *e, rch_func *f) {
   int k;
   e->vreg = rch_arena_alloc(&e->m->arena, (nv + 1), 1);
   memset(e->vreg, 0xff, nv + 1);
+  e->fvreg = rch_arena_alloc(&e->m->arena, (nv + 1), 1);
+  memset(e->fvreg, 0xff, nv + 1);
   e->nsaved = 0;
   memset(w, 0, (nv + 1) * 8);
   memset(done, 0, nv + 1);
@@ -1115,6 +1136,37 @@ static void pick_regs(em *e, rch_func *f) {
     }
   }
   for (k = 0; k < 5; k++) if (nass[k]) e->saved_reg[e->nsaved++] = regs[k];
+  /* floating-point values: xmm8-xmm11 are caller-saved everywhere, so only call-free live ranges qualify.
+   * Win64 treats xmm6+ as callee-saved, so those targets keep floats in memory. */
+  if (e->os != OS_WINDOWS && !is_win64(e, e->m->sigs[f->sig].cc)) {
+    uint32_t *flo[4], *fhi[4];
+    size_t fnass[4] = {0};
+    for (k = 0; k < 4; k++) { flo[k] = rch_arena_alloc(&e->m->arena, (nv + 1) * 4, 4); fhi[k] = rch_arena_alloc(&e->m->arena, (nv + 1) * 4, 4); }
+    memset(done, 0, nv + 1);
+    for (;;) {
+      uint32_t best = 0, v;
+      uint64_t bw = 1;
+      int placed = 0;
+      for (v = 0; v < nv; v++) {
+        unsigned t = f->vtype[v];
+        if (done[v] || (t != RCH_F32 && t != RCH_F64) || w[v] <= bw || lo[v] > hi[v]) continue;
+        bw = w[v]; best = v + 1;
+      }
+      if (!best) break;
+      v = best - 1;
+      done[v] = 1;
+      if (clob[hi[v]] != clob[lo[v]]) continue;
+      for (k = 0; k < 4 && !placed; k++) {
+        size_t z;
+        int clash = 0;
+        for (z = 0; z < fnass[k]; z++) if (lo[v] <= fhi[k][z] && hi[v] >= flo[k][z]) { clash = 1; break; }
+        if (clash) continue;
+        flo[k][fnass[k]] = lo[v]; fhi[k][fnass[k]++] = hi[v];
+        e->fvreg[v] = (int8_t)(8 + k);
+        placed = 1;
+      }
+    }
+  }
 }
 
 
@@ -1236,7 +1288,8 @@ static void emit_func(em *e, rch_func *f) {
       if (win) { if (k < 4) { if (fl) xr = (int)k; else reg = gpw[k]; } }
       else if (fl) { if (nx < 8) xr = (int)nx++; }
       else if (ng < 6) reg = gp[ng++];
-      if (xr >= 0) op_m(e, t == RCH_F32 ? 0xf3 : 0xf2, 0, 0x0f11, 2, xr, RBP, off);
+      if (xr >= 0 && e->fvreg[eb->argv[k]] >= 0) op_r(e, 0, 0, 0x0f28, 2, e->fvreg[eb->argv[k]], xr);
+      else if (xr >= 0) op_m(e, t == RCH_F32 ? 0xf3 : 0xf2, 0, 0x0f11, 2, xr, RBP, off);
       else if (reg >= 0) {
         if (e->vreg[eb->argv[k]] >= 0) alu(e, 0x89, e->vreg[eb->argv[k]], reg);
         else st_mem(e, RBP, off, reg, tbytes(t));
