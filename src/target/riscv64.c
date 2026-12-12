@@ -43,6 +43,9 @@ typedef struct em {
   int32_t *fn_frame, *fn_saveoff;
   uint32_t *fn_mask;
   int8_t *vreg;        /* value -> callee-saved register (s1, s2..s11), or -1 */
+  int8_t *fvreg;       /* floating-point value -> fs0..fs11, or -1 */
+  uint32_t fsaved_mask;
+  uint32_t *fn_fmask;
   uint32_t saved_mask;
   int32_t save_off;
   unsigned nlabels;
@@ -153,11 +156,21 @@ static uint64_t cval(em *e, uint32_t v, int ext) {
 }
 
 #define NSAVED 11
+#define NFSAVED 12
+static int freg_of(int k) { return k < 2 ? 8 + k : 16 + k; } /* fs0, fs1, fs2..fs11 = f8, f9, f18..f27 */
 static int sreg(int k) { return k == 0 ? 9 : 17 + k; } /* s1, s2..s11 = x9, x18..x27 */
 static int vr(em *e, uint32_t v) { return e->vreg[v] >= 0 ? sreg(e->vreg[v]) : -1; }
 
 static void ld(em *e, int reg, uint32_t v, int ext) {
   if (e->isconst[v]) { li(e, reg, cval(e, v, ext)); return; }
+  if (e->fvreg[v] >= 0) { /* raw bits of a floating-point value held in an f register */
+    int fr = freg_of(e->fvreg[v]);
+    if (e->f->vtype[v] == RCH_F32) {
+      w32(e, rt(0x53, 0, 0x70, reg, fr, 0)); /* fmv.x.w (sign-extends) */
+      if (!ext) { w32(e, it(0x13, 1, reg, reg, 32)); w32(e, it(0x13, 5, reg, reg, 32)); }
+    } else w32(e, rt(0x53, 0, 0x71, reg, fr, 0)); /* fmv.x.d */
+    return;
+  }
   if (e->vreg[v] >= 0) {
     int r = sreg(e->vreg[v]);
     switch (tbytes(e->f->vtype[v])) {
@@ -171,13 +184,23 @@ static void ld(em *e, int reg, uint32_t v, int ext) {
   ld_mem(e, reg, S0, voff(v), tbytes(e->f->vtype[v]), ext);
 }
 static void st(em *e, uint32_t v, int reg) {
+  if (e->fvreg[v] >= 0) {
+    w32(e, rt(0x53, 0, e->f->vtype[v] == RCH_F32 ? 0x78 : 0x79, freg_of(e->fvreg[v]), reg, 0)); /* fmv.w.x / fmv.d.x */
+    return;
+  }
   if (e->vreg[v] >= 0) mv(e, sreg(e->vreg[v]), reg);
   else st_mem(e, reg, S0, voff(v), tbytes(e->f->vtype[v]));
 }
 
 static bool isf(unsigned t) { return t == RCH_F32 || t == RCH_F64; }
-static void ldf(em *e, int fr, uint32_t v) { memop(e, false, 0x07, e->f->vtype[v] == RCH_F32 ? 2 : 3, fr, S0, voff(v)); }
-static void stf(em *e, uint32_t v, int fr) { memop(e, true, 0x27, e->f->vtype[v] == RCH_F32 ? 2 : 3, fr, S0, voff(v)); }
+static void fmv_ff(em *e, int fd, int fs, bool s32) { if (fd != fs) w32(e, rt(0x53, 0, s32 ? 0x10 : 0x11, fd, fs, fs)); } /* fsgnj */
+static void ldf(em *e, int fr, uint32_t v) {
+  if (e->fvreg[v] >= 0) { fmv_ff(e, fr, freg_of(e->fvreg[v]), e->f->vtype[v] == RCH_F32); return; }
+  memop(e, false, 0x07, e->f->vtype[v] == RCH_F32 ? 2 : 3, fr, S0, voff(v));
+}
+static void stf(em *e, uint32_t v, int fr) {
+  if (e->fvreg[v] >= 0) { fmv_ff(e, freg_of(e->fvreg[v]), fr, e->f->vtype[v] == RCH_F32); return; }
+  memop(e, true, 0x27, e->f->vtype[v] == RCH_F32 ? 2 : 3, fr, S0, voff(v)); }
 
 /* the psABI keeps 32-bit values sign-extended in registers */
 static void ldarg(em *e, int reg, uint32_t v) { ld(e, reg, v, tbytes(e->f->vtype[v]) == 4 ? EXT_S : EXT_Z); }
@@ -221,9 +244,10 @@ static void sym_addr(em *e, int reg, uint32_t s) {
 
 /* ------------------------------------------------------ block arguments */
 
-typedef struct { bool isc; int reg; int32_t off; uint64_t imm; } vloc; /* constant, register (>= 0) or frame slot */
+typedef struct { bool isc; int reg; int freg; int32_t off; uint64_t imm; } vloc; /* constant, x register, f register or frame slot */
 static bool vloc_eq(vloc a, vloc b) {
   if (a.isc || b.isc) return false;
+  if (a.freg >= 0 || b.freg >= 0) return a.freg == b.freg;
   if (a.reg >= 0 || b.reg >= 0) return a.reg == b.reg;
   return a.off == b.off;
 }
@@ -231,12 +255,24 @@ static vloc vloc_of(em *e, uint32_t v) {
   vloc l;
   l.isc = e->isconst[v]; l.imm = l.isc ? cval(e, v, 0) : 0; l.off = voff(v);
   l.reg = !l.isc ? vr(e, v) : -1;
+  l.freg = e->fvreg[v] >= 0 ? freg_of(e->fvreg[v]) : -1;
   return l;
 }
 
 static void vloc_move(em *e, vloc d, vloc s) {
   int t = d.reg >= 0 ? d.reg : T0;
   if (vloc_eq(d, s)) return;
+  if (d.freg >= 0 || s.freg >= 0) { /* floating-point register involved: 64-bit raw moves */
+    if (d.freg >= 0 && s.freg >= 0) w32(e, rt(0x53, 0, 0x11, d.freg, s.freg, s.freg));
+    else if (d.freg >= 0) {
+      if (s.reg >= 0) w32(e, rt(0x53, 0, 0x79, d.freg, s.reg, 0));
+      else memop(e, false, 0x07, 3, d.freg, S0, s.off);
+    } else {
+      if (d.reg >= 0) w32(e, rt(0x53, 0, 0x71, d.reg, s.freg, 0));
+      else memop(e, true, 0x27, 3, s.freg, S0, d.off);
+    }
+    return;
+  }
   if (s.isc) li(e, t, s.imm);
   else if (s.reg >= 0) mv(e, t, s.reg);
   else memop(e, false, 0x03, 3, t, S0, s.off);
@@ -252,12 +288,12 @@ static void edge_moves(em *e, const rch_edge *ed) {
     for (k = 0; k < n; k++) {
       vloc s, d;
       s = vloc_of(e, ed->args[k]);
-      d.isc = false; d.reg = -1; d.imm = 0; d.off = e->scratch_off + (int32_t)(8 * k);
+      d.isc = false; d.reg = -1; d.freg = -1; d.imm = 0; d.off = e->scratch_off + (int32_t)(8 * k);
       vloc_move(e, d, s);
     }
     for (k = 0; k < n; k++) {
       vloc s, d;
-      s.isc = false; s.reg = -1; s.imm = 0; s.off = e->scratch_off + (int32_t)(8 * k);
+      s.isc = false; s.reg = -1; s.freg = -1; s.imm = 0; s.off = e->scratch_off + (int32_t)(8 * k);
       d = vloc_of(e, ed->to->argv[k]);
       vloc_move(e, d, s);
     }
@@ -285,7 +321,7 @@ static void edge_moves(em *e, const rch_edge *ed) {
       vloc tmp;
       uint32_t z;
       for (k = 0; k < n && !pend[k]; k++) {}
-      tmp.isc = false; tmp.reg = -1; tmp.imm = 0; tmp.off = e->scratch_off;
+      tmp.isc = false; tmp.reg = -1; tmp.freg = -1; tmp.imm = 0; tmp.off = e->scratch_off;
       vloc_move(e, tmp, dst[k]);
       for (z = 0; z < n; z++) if (pend[z] && vloc_eq(src[z], dst[k])) src[z] = tmp;
     }
@@ -470,7 +506,8 @@ static int lower_atomic_rmw(em *e, const rch_ins *in) {
 
 static void epilogue(em *e) {
   { unsigned rk, n = 0;
-    for (rk = 0; rk < NSAVED; rk++) if (e->saved_mask >> rk & 1) memop(e, false, 0x03, 3, sreg((int)rk), S0, e->save_off + 8 * (int32_t)n++); }
+    for (rk = 0; rk < NSAVED; rk++) if (e->saved_mask >> rk & 1) memop(e, false, 0x03, 3, sreg((int)rk), S0, e->save_off + 8 * (int32_t)n++);
+    for (rk = 0; rk < NFSAVED; rk++) if (e->fsaved_mask >> rk & 1) memop(e, false, 0x07, 3, freg_of((int)rk), S0, e->save_off + 8 * (int32_t)n++); }
   w32(e, it(0x13, 0, SP, S0, 0));                  /* mv sp, s0 */
   w32(e, it(0x03, 3, RA, SP, 8));                  /* ld ra, 8(sp) */
   w32(e, it(0x03, 3, S0, SP, 0));                  /* ld s0, 0(sp) */
@@ -893,6 +930,8 @@ static void emit_func(em *e, rch_func *f) {
   }
   e->vreg = rch_arena_alloc(&e->m->arena, f->nvals + 1, 1);
   e->saved_mask = rch_assign_callee_saved(e->m, (rch_func *)f, e->isconst, NSAVED, e->vreg, false);
+  e->fvreg = rch_arena_alloc(&e->m->arena, f->nvals + 1, 1);
+  e->fsaved_mask = rch_assign_callee_saved(e->m, (rch_func *)f, e->isconst, NFSAVED, e->fvreg, true);
   cur = 16 + 8 * (int64_t)f->nvals;
   for (q = 0; q < f->nslots; q++) {
     uint32_t al = f->slots[q].align ? f->slots[q].align : 1;
@@ -910,6 +949,7 @@ static void emit_func(em *e, rch_func *f) {
   cur += 8 * (int64_t)maxn;
   e->save_off = (int32_t)cur;
   cur += 8 * (int64_t)__builtin_popcount(e->saved_mask);
+  cur += 8 * (int64_t)__builtin_popcount(e->fsaved_mask);
   if (cur > 0x3fffffff) { e->fail = true; return; }
   e->frame = (int32_t)((cur + 15) & ~15);
 
@@ -939,9 +979,11 @@ static void emit_func(em *e, rch_func *f) {
   {
     unsigned rk, n = 0;
     for (rk = 0; rk < NSAVED; rk++) if (e->saved_mask >> rk & 1) memop(e, true, 0x23, 3, sreg((int)rk), S0, e->save_off + 8 * (int32_t)n++);
+    for (rk = 0; rk < NFSAVED; rk++) if (e->fsaved_mask >> rk & 1) memop(e, true, 0x27, 3, freg_of((int)rk), S0, e->save_off + 8 * (int32_t)n++);
   }
   e->fn_p3[f->index] = e->code->len;
   e->fn_mask[f->index] = e->saved_mask;
+  e->fn_fmask[f->index] = e->fsaved_mask;
   e->fn_saveoff[f->index] = e->save_off;
   if (f->nblocks) {
     const rch_block *eb = f->blocks[0];
@@ -950,7 +992,13 @@ static void emit_func(em *e, rch_func *f) {
       int32_t off = voff(eb->argv[k]);
       int pr = vr(e, eb->argv[k]);
       if (isf(t)) {
-        if (nx < 8) { memop(e, true, 0x27, t == RCH_F32 ? 2 : 3, 10 + (int)nx++, S0, off); continue; }
+        int fv = e->fvreg[eb->argv[k]];
+        if (nx < 8) {
+          if (fv >= 0) fmv_ff(e, freg_of(fv), 10 + (int)nx++, t == RCH_F32);
+          else memop(e, true, 0x27, t == RCH_F32 ? 2 : 3, 10 + (int)nx++, S0, off);
+          continue;
+        }
+        if (fv >= 0) { memop(e, false, 0x07, t == RCH_F32 ? 2 : 3, freg_of(fv), S0, e->frame + 8 * (int64_t)ns++); continue; }
       } else if (ng < 8) {
         if (pr >= 0) mv(e, pr, A0 + (int)ng++); else st_mem(e, A0 + (int)ng++, S0, off, tbytes(t));
         continue;
@@ -1022,11 +1070,16 @@ static void emit_ehframe(em *e) {
     rch_buf_u8(b, 0x0d); rch_buf_u8(b, S0);
     rch_buf_u8(b, 0x80u | S0); uleb(b, fr / 8);
     rch_buf_u8(b, 0x80u | RA); uleb(b, fr / 8 - 1);
-    if (e->fn_mask[i]) {
+    if (e->fn_mask[i] || e->fn_fmask[i]) {
       unsigned rk, n = 0;
       rch_buf_u8(b, 0x04); rch_buf_u32(b, (uint32_t)(e->fn_p3[i] - e->fn_p2[i]));
       for (rk = 0; rk < NSAVED; rk++) if (e->fn_mask[i] >> rk & 1) {
         rch_buf_u8(b, 0x80u | (unsigned)sreg((int)rk)); uleb(b, (fr - (uint32_t)e->fn_saveoff[i] - 8 * n) / 8);
+        n++;
+      }
+      for (rk = 0; rk < NFSAVED; rk++) if (e->fn_fmask[i] >> rk & 1) {
+        rch_buf_u8(b, 0x05); uleb(b, (uint32_t)(32 + freg_of((int)rk))); /* DW_CFA_offset_extended: f0 = DWARF register 32 */
+        uleb(b, (fr - (uint32_t)e->fn_saveoff[i] - 8 * n) / 8);
         n++;
       }
     }
@@ -1057,6 +1110,7 @@ rch_status rch_riscv64_emit(rch_module *m, int os, unsigned options, rch_obj **o
   e->fn_frame = rch_arena_alloc(&m->arena, (m->nfuncs + 1) * sizeof(int32_t), 4);
   e->fn_saveoff = rch_arena_alloc(&m->arena, (m->nfuncs + 1) * sizeof(int32_t), 4);
   e->fn_mask = rch_arena_alloc(&m->arena, (m->nfuncs + 1) * sizeof(uint32_t), 4);
+  e->fn_fmask = rch_arena_alloc(&m->arena, (m->nfuncs + 1) * sizeof(uint32_t), 4);
   e->fn_p3 = rch_arena_alloc(&m->arena, (m->nfuncs + 1) * sizeof(size_t), 8);
   {
     rch_status gs = rch_emit_globals(m, o, os, e->fsym, e->gsym, dl);

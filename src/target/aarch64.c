@@ -999,7 +999,7 @@ static void emit_ehframe(em *e) {
         n++;
       }
       for (rk = 0; rk < 8; rk++) if (e->fn_fmask[i] >> rk & 1) {
-        rch_buf_u8(b, 0x80u | (72 + rk)); uleb(b, (fr - (uint32_t)e->fn_saveoff[i] - 8 * n) / 8); /* d8 = DWARF register 72 */
+        rch_buf_u8(b, 0x05); uleb(b, 72 + rk); uleb(b, (fr - (uint32_t)e->fn_saveoff[i] - 8 * n) / 8); /* DW_CFA_offset_extended: d8 = DWARF register 72 */
         n++;
       }
     }
