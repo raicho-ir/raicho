@@ -25,6 +25,7 @@ for f in tests/native/int8.rcht tests/native/int64.rcht tests/native/float.rcht 
     [ "$l" = "$w" ] || { echo "FAIL jit $fn $a: '$l' vs '$w'"; bad=$((bad+1)); }
   done < $T/vecs.$$; rm -f $T/vecs.$$
 done
+n=$((n+1)); [ "$($R jit tests/vararg.rcht -f t 7 2>&1 | tr -d '\r')" = "ok 53" ] || { echo "FAIL win64 variadic double"; bad=$((bad+1)); }
 rm -rf $T
 echo "host_win: $n checks, $bad failures"
 [ $bad -eq 0 ]
