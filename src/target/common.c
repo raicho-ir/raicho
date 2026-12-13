@@ -104,6 +104,72 @@ rch_status rch_emit_globals(rch_module *m, rch_obj *o, int os, int32_t *fsym, in
   return RCH_OK;
 }
 
+/* CodeView (Windows): .debug$S with a string table, file checksum table and one line-number
+ * subsection covering the whole text section, plus an empty .debug$T. */
+static void cv_sub(rch_buf *b, uint32_t type, const rch_buf *body) {
+  rch_buf_u32(b, type); rch_buf_u32(b, (uint32_t)body->len);
+}
+
+static void rch_emit_codeview(rch_module *m, rch_obj *o, int32_t text_sec, const lrow *lines, size_t nlines, size_t code_len) {
+  int32_t tsym, ss, st;
+  rch_buf *b, tmp;
+  size_t i, j, nb, *fofs;
+  if (!nlines) return;
+  tsym = rch_obj_add_symbol(o, ".text", text_sec, 0, 0, BIND_LOCAL, SYM_SECTION, 0);
+  ss = rch_obj_add_section(o, ".debug$S", SEC_DEBUG_S, 0, 4);
+  st = rch_obj_add_section(o, ".debug$T", SEC_DEBUG_T, 0, 4);
+  rch_buf_u32(&o->secs[st].data, 4);
+  b = &o->secs[ss].data;
+  rch_buf_u32(b, 4); /* CV_SIGNATURE_C13 */
+  fofs = rch_arena_alloc(&m->arena, (m->nfiles + 1) * sizeof *fofs, 8);
+  /* string table */
+  memset(&tmp, 0, sizeof tmp);
+  tmp.host = b->host;
+  {
+    rch_buf sb; size_t pad;
+    memset(&sb, 0, sizeof sb); sb.host = b->host;
+    rch_buf_u8(&sb, 0);
+    for (i = 0; i < m->nfiles; i++) { fofs[i] = sb.len; rch_buf_str(&sb, m->files[i]); rch_buf_u8(&sb, 0); }
+    pad = (4 - sb.len % 4) % 4;
+    while (pad--) rch_buf_u8(&sb, 0);
+    cv_sub(b, 0xF3, &sb); rch_buf_put(b, sb.data, sb.len);
+    /* file checksums: 8 bytes per file (no checksum) */
+    memset(&sb, 0, sizeof sb); sb.host = b->host;
+    for (i = 0; i < m->nfiles; i++) { rch_buf_u32(&sb, (uint32_t)fofs[i]); rch_buf_u8(&sb, 0); rch_buf_u8(&sb, 0); rch_buf_u16(&sb, 0); }
+    cv_sub(b, 0xF4, &sb); rch_buf_put(b, sb.data, sb.len);
+  }
+  /* lines: group consecutive rows of the same file into blocks */
+  {
+    size_t total = 12, k;
+    rch_buf lb; memset(&lb, 0, sizeof lb); lb.host = b->host;
+    for (i = 0; i < nlines; i = j) {
+      uint32_t file = m->locs[lines[i].loc].file;
+      for (j = i; j < nlines && m->locs[lines[j].loc].file == file; j++) {}
+      nb = j - i; total += 12 + 8 * nb;
+      (void)k;
+    }
+    rch_buf_u32(b, 0xF2); rch_buf_u32(b, (uint32_t)total);
+    rch_buf_u32(b, 0);
+    rch_obj_add_reloc(o, ss, b->len - 4, RELOC_SECREL32, tsym, 0);
+    rch_buf_u16(b, 0);
+    rch_obj_add_reloc(o, ss, b->len - 2, RELOC_SECTION, tsym, 0);
+    rch_buf_u16(b, 0);
+    rch_buf_u32(b, (uint32_t)code_len);
+    for (i = 0; i < nlines; i = j) {
+      uint32_t file = m->locs[lines[i].loc].file;
+      for (j = i; j < nlines && m->locs[lines[j].loc].file == file; j++) {}
+      nb = j - i;
+      rch_buf_u32(b, file < m->nfiles ? (uint32_t)(file * 8) : 0);
+      rch_buf_u32(b, (uint32_t)nb);
+      rch_buf_u32(b, (uint32_t)(12 + 8 * nb));
+      for (k = i; k < j; k++) {
+        rch_buf_u32(b, (uint32_t)lines[k].off);
+        rch_buf_u32(b, (m->locs[lines[k].loc].line & 0xffffffu) | 0x80000000u);
+      }
+    }
+  }
+}
+
 /* DWARF 5: .debug_line, .debug_abbrev and .debug_info (one compile unit with a
  * subprogram per function), so that addr2line and debuggers can map machine
  * code back to the IR's source locations. */
@@ -120,6 +186,7 @@ void rch_emit_dwarf(rch_module *m, rch_obj *o, int os, int32_t text_sec, const i
     2, 0x2e, 0, 0x03, 0x08, 0x11, 0x01, 0x12, 0x07, 0, 0,
     0};
   if (!nlines) return;
+  if (os == OS_WINDOWS) { rch_emit_codeview(m, o, text_sec, lines, nlines, code_len); return; }
   tsym = rch_obj_add_symbol(o, ".text", text_sec, 0, 0, BIND_LOCAL, SYM_SECTION, 0);
   sa = rch_obj_add_section(o, ".debug_abbrev", SEC_DEBUG_ABBREV, 0, 1);
   si = rch_obj_add_section(o, ".debug_info", SEC_DEBUG_INFO, 0, 1);

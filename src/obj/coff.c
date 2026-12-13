@@ -15,7 +15,7 @@ static uint32_t sec_chars(const obj_sec *s) {
   switch (s->kind) {
     case SEC_BSS: c = 0x80; break;
     case SEC_TEXT: case SEC_COMDAT_TEXT: c = 0x20; break;
-    case SEC_DEBUG_LINE: case SEC_DEBUG_INFO: case SEC_DEBUG_ABBREV: case SEC_DEBUG_STR:
+    case SEC_DEBUG_LINE: case SEC_DEBUG_INFO: case SEC_DEBUG_ABBREV: case SEC_DEBUG_STR: case SEC_DEBUG_S: case SEC_DEBUG_T:
       c = 0x40 | 0x02000000; break; /* discardable */
     case SEC_DRECTVE: c = 0x00000200 | 0x00000800; break;
     default: c = 0x40; break;
