@@ -20,7 +20,7 @@ raicho opt    in -P FULL -o out       presets: O0 FAST FULL FULL+ FULL@1.0
 raicho run    in -f func [args...]    reference interpreter
 raicho jit    in -f func [args...]    compile in memory and call (x86-64 Linux)
 raicho cc     in -P FULL -o out.o     ELF64 relocatable object (x86-64 Linux)
-raicho exe    in [more...] -t TARGET [-F elf|pe|mz] [-e ENTRY] -o out   executable image (ELF / PE / DOS MZ)
+raicho exe    in [more...] -t TARGET [-F elf|pe|mz|macho] [-e ENTRY] -o out   executable image (ELF / PE / DOS MZ / Mach-O)
 raicho link   a b ... -o out          merge modules into one
 ```
 
@@ -44,7 +44,7 @@ Input format (text or binary) is detected from the file contents.
 | AArch64 backend (`aarch64-linux`, ELF objects) | implemented: slot-based selector; hot integer values share x19-x28 and hot floating-point values d8-d15 (interval assignment, CFI for saved registers); verified under qemu-aarch64 |
 | RISC-V 64 backend (`riscv64-linux`, ELF objects) | implemented: same selector; hot integer values share s1-s11 and floating-point values fs0-fs11; verified under qemu-riscv64 |
 | Windows host (`host/windows.c`, mingw + Wine tested) | done |
-| macOS host, Mach-O objects (`x86_64-macos`, `aarch64-macos`; link with clang/ld, no built-in linker, no TLS/unwind/DWARF; Apple arm64 stack packing and stack-only variadics implemented) | done; samples linked and run on macOS CI |
+| macOS host, Mach-O objects (`x86_64-macos`, `aarch64-macos`; `raicho exe -t aarch64-macos` links a signed, position-independent executable directly (only `rt_write`/`rt_exit` resolve, via raw syscalls; `.o` files can still go to clang/ld); no TLS/unwind/DWARF; Apple arm64 stack packing and stack-only variadics implemented) | done; samples linked and run on macOS CI |
 | RSL / BURS instruction selection generator, linear-scan register allocation | not implemented (only the simple assignment below) |
 | Module linker (`raicho link`) | done |
 | DWARF 5 line table, compile unit and function DIEs (ELF) | done; variables and types are not described |
