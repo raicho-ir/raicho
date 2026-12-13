@@ -16,7 +16,7 @@ static const passdef passes[] = {
 
 struct rch_pipeline {
   char name[32];
-  const char *ids[16];
+  const char *ids[32];
   int n;
   int verify_each;
   uint32_t fuel;
@@ -27,6 +27,11 @@ static const char *const P_FULL[] = {"simplifycfg", "mem2reg", "instsimplify", "
                                      "gvn", "licm", "dce", "critedge", "blockplace"};
 static const char *const P_FULLP[] = {"simplifycfg", "mem2reg", "instsimplify", "inline", "simplifycfg", "instsimplify",
                                       "gvn", "licm", "unroll", "dce", "critedge", "blockplace"};
+
+/* MAX: two rounds, so inlining and unrolling feed another round of folding, GVN and LICM */
+static const char *const P_MAX[] = {"simplifycfg", "mem2reg", "instsimplify", "inline", "simplifycfg", "instsimplify",
+                                    "gvn", "licm", "unroll", "simplifycfg", "instsimplify", "gvn", "licm", "inline",
+                                    "instsimplify", "gvn", "dce", "simplifycfg", "dce", "critedge", "blockplace"};
 
 rch_pipeline *rch_v1_pipeline_parse(const char *spec) {
   static rch_pipeline store[1]; /* replaced by heap allocation below */
@@ -41,6 +46,7 @@ rch_pipeline *rch_v1_pipeline_parse(const char *spec) {
   else if (n == 4 && !strncmp(spec, "FAST", 4)) { list = P_FAST; cnt = 4; }
   else if (n == 4 && !strncmp(spec, "FULL", 4)) { list = P_FULL; cnt = 11; }
   else if (n == 5 && !strncmp(spec, "FULL+", 5)) { list = P_FULLP; cnt = 12; }
+  else if (n == 3 && !strncmp(spec, "MAX", 3)) { list = P_MAX; cnt = (int)(sizeof P_MAX / sizeof P_MAX[0]); }
   else return NULL;
   p = (rch_pipeline *)rch_host_alloc(rch_v1_host_default(), sizeof *p, 16);
   if (!p) return NULL;

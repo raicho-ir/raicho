@@ -25,7 +25,7 @@ static int usage(void) {
   fprintf(stderr,
           "usage: raicho <asm|dis|verify|opt|run|jit|cc|exe|link> input [options]\n"
           "  -o FILE      output file ('-' = stdout)\n"
-          "  -P PRESET    O0 | FAST | FULL | FULL+ | FULL@1.0\n"
+          "  -P PRESET    O0 | FAST | FULL | FULL+ | MAX | FULL@1.0\n"
           "  -f FUNC      function to run (run)\n"
           "  -t TARGET    target triple (cc, exe)\n"
           "  -F FORMAT    executable format: elf | pe | mz (exe)\n"

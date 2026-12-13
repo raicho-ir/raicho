@@ -17,7 +17,7 @@ for f in tests/ir/*.rcht; do
     && cmp -s $T/a.rchb $T/b.rchb || bad "$f roundtrip"
   got=$($B run "$f" -f $fn $args)
   [ "$got" = "ok $want" ] || bad "$f run: got '$got' want 'ok $want'"
-  for p in O0 FAST FULL FULL+; do
+  for p in O0 FAST FULL FULL+ MAX; do
     $B opt "$f" -P $p -o $T/o.rchb || { bad "$f opt $p"; continue; }
     $B verify $T/o.rchb >/dev/null 2>&1 || bad "$f verify after $p"
     got=$($B run $T/o.rchb -f $fn $args)
