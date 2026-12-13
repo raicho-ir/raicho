@@ -99,6 +99,8 @@ int rch_exe_link_macho(const rch_obj *o, const char *entry, rch_buf *out, char *
   uint8_t *file = NULL;
   size_t filelen = 0;
   const char *entry_name = entry ? entry : "main";
+  size_t *ext = NULL, nex = 0;   /* undefined symbols bound to libSystem through the GOT */
+  uint64_t *slot = NULL, got_addr = 0, stub_rel = 0;
   bool want_wr = false, want_ex = false;
   rch_buf_init(&hdr, o->host);
   rch_buf_init(&lk, o->host);
@@ -109,7 +111,9 @@ int rch_exe_link_macho(const rch_obj *o, const char *entry, rch_buf *out, char *
   symaddr = calloc(o->nsyms + 1, 8);
   symok = calloc(o->nsyms + 1, 1);
   rb = calloc(o->nrelocs + 1, sizeof(rebase_t));
-  if (!cls || !addr || !img || !symaddr || !symok || !rb) { fail(err, errn, "out of memory", NULL); goto done; }
+  ext = calloc(o->nsyms + 1, sizeof(size_t));
+  slot = calloc(o->nsyms + 1, 8);
+  if (!cls || !addr || !img || !symaddr || !symok || !rb || !ext || !slot) { fail(err, errn, "out of memory", NULL); goto done; }
   for (i = 0; i < nsec; i++) {
     cls[i] = sec_class(&o->secs[i]);
     if (o->secs[i].kind == SEC_TLS_DATA || o->secs[i].kind == SEC_TLS_BSS) { fail(err, errn, "thread-local data cannot be linked into a macOS executable", NULL); goto done; }
@@ -131,7 +135,15 @@ int rch_exe_link_macho(const rch_obj *o, const char *entry, rch_buf *out, char *
     static const uint8_t x_ex[] = {0xb8, 0x01, 0x00, 0x00, 0x02, 0x0f, 0x05, 0x0f, 0x0b};
     static const uint32_t a_wr[] = {0xd2800090u, 0xd4001001u, 0xd65f03c0u}; /* movz x16,#4; svc #0x80; ret */
     static const uint32_t a_ex[] = {0xd2800030u, 0xd4001001u, 0xd4200000u}; /* movz x16,#1; svc #0x80; brk #0 */
-    helpers = calloc(64, 1);
+    for (i = 0; i < o->nrelocs; i++) {
+      const obj_sym *sy = &o->syms[o->relocs[i].sym];
+      size_t z;
+      if (sy->sec >= 0 || cls[o->relocs[i].sec] < 0) continue;
+      if ((!strcmp(sy->name, "rt_write") && want_wr) || (!strcmp(sy->name, "rt_exit") && want_ex)) continue;
+      for (z = 0; z < nex; z++) if (ext[z] == (size_t)o->relocs[i].sym) break;
+      if (z == nex) ext[nex++] = (size_t)o->relocs[i].sym;
+    }
+    helpers = calloc(64 + nex * 16, 1);
     if (!helpers) { fail(err, errn, "out of memory", NULL); goto done; }
     if (a64) {
       if (want_wr) { memcpy(helpers + hlp_len, a_wr, sizeof a_wr); wr_addr = hlp_len; hlp_len += 16; }
@@ -152,6 +164,7 @@ int rch_exe_link_macho(const rch_obj *o, const char *entry, rch_buf *out, char *
       cur += o->secs[i].data.len;
     }
     cur = al_up(cur, 16);
+    if (nex) { hlp_len = al_up(hlp_len, 16); stub_rel = hlp_len; hlp_len += nex * 16; }
     if (hlp_len) { hlp_base = BASE + cur; wr_addr += hlp_base; ex_addr += hlp_base; cur += hlp_len; }
     text_end = cur;
     for (i = 0; i < nsec; i++) if (cls[i] == 1) {
@@ -164,6 +177,7 @@ int rch_exe_link_macho(const rch_obj *o, const char *entry, rch_buf *out, char *
     data_seg_vm = BASE + text_seg_size;
     cur = text_seg_size;
     data_start = cur;
+    if (nex) { got_addr = BASE + al_up(cur, 8); cur = al_up(cur, 8) + nex * 8; }
     for (i = 0; i < nsec; i++) if (cls[i] == 2) {
       cur = al_up(cur, o->secs[i].align ? o->secs[i].align : 1);
       addr[i] = BASE + cur;
@@ -192,6 +206,7 @@ int rch_exe_link_macho(const rch_obj *o, const char *entry, rch_buf *out, char *
     } else if (!strcmp(s->name, "rt_write") && want_wr) { symaddr[i] = wr_addr; symok[i] = 1; }
     else if (!strcmp(s->name, "rt_exit") && want_ex) { symaddr[i] = ex_addr; symok[i] = 1; }
   }
+  for (i = 0; i < nex; i++) { symaddr[ext[i]] = hlp_base + stub_rel + i * 16; slot[ext[i]] = got_addr + i * 8; symok[ext[i]] = 1; }
   for (i = 0; i < o->nsyms; i++) {
     const obj_sym *s = &o->syms[i];
     if (s->sec >= 0 && s->bind != BIND_LOCAL && !strcmp(s->name, entry_name)) { entry_addr = symaddr[i]; break; }
@@ -223,10 +238,14 @@ int rch_exe_link_macho(const rch_obj *o, const char *entry, rch_buf *out, char *
         continue;
       default: break;
     }
+    if (slot[r->sym] && r->kind != RELOC_CALL && r->kind != RELOC_GOTPC32 && r->kind != RELOC_GOT_PAGE21 && r->kind != RELOC_GOT_LO12) {
+      fail(err, errn, "direct reference to the imported symbol '%s' (only calls and GOT loads can bind to libSystem)", o->syms[r->sym].name); goto done;
+    }
     if (!a64) {
       int64_t d;
       switch (r->kind) {
         case RELOC_GOTPC32:
+          if (slot[r->sym]) { T = slot[r->sym] + (uint64_t)r->addend; d = (int64_t)(T - P); if (d < INT32_MIN || d > INT32_MAX) { fail(err, errn, "32-bit displacement out of range", NULL); goto done; } p32(p, (uint32_t)(int32_t)d); break; }
           if (r->off < 2 || p[-2] != 0x8b) { fail(err, errn, "unsupported GOT access form", NULL); goto done; }
           p[-2] = 0x8d; /* mov reg, [rip+got] -> lea reg, [rip+sym] */
           /* fall through */
@@ -247,10 +266,13 @@ int rch_exe_link_macho(const rch_obj *o, const char *entry, rch_buf *out, char *
           if (d < -(1ll << 27) || d >= (1ll << 27)) { fail(err, errn, "call target out of range", NULL); goto done; }
           w |= ((uint32_t)(d >> 2)) & 0x3ffffffu; break;
         case RELOC_PAGE21: case RELOC_GOT_PAGE21:
+          if (slot[r->sym]) T = slot[r->sym];
           d = (int64_t)(T >> 12) - (int64_t)(P >> 12);
           w |= ((uint32_t)d & 3u) << 29 | (((uint32_t)(d >> 2)) & 0x7ffffu) << 5; break;
         case RELOC_PAGEOFF12: w |= (uint32_t)(T & 0xfffu) << 10; break;
-        case RELOC_GOT_LO12: w = 0x91000000u | (w & 0x3ffu) | (uint32_t)(T & 0xfffu) << 10; break; /* ldr -> add */
+        case RELOC_GOT_LO12:
+          if (slot[r->sym]) { w |= (uint32_t)((slot[r->sym] & 0xfffu) >> 3) << 10; break; } /* keep the ldr */
+          w = 0x91000000u | (w & 0x3ffu) | (uint32_t)(T & 0xfffu) << 10; break; /* ldr -> add */
         default: fail(err, errn, "unsupported relocation kind in a macOS executable", NULL); goto done;
       }
       p32(p, w);
@@ -260,7 +282,7 @@ int rch_exe_link_macho(const rch_obj *o, const char *entry, rch_buf *out, char *
   /* __LINKEDIT: rebase opcodes, (empty) symbol table, string table, code signature */
   {
     size_t base_off = data_seg_off + data_seg_size;
-    uint64_t rebase_off, rebase_size, strtab_off;
+    uint64_t rebase_off, rebase_size, strtab_off, bind_off = 0, bind_size = 0;
     for (i = 0; i < nrb; i++) {
       uint64_t segoff, seg;
       uint64_t va = addr[rb[i].sec] + rb[i].off;
@@ -273,6 +295,22 @@ int rch_exe_link_macho(const rch_obj *o, const char *entry, rch_buf *out, char *
     rch_buf_u8(&lk, 0x00);
     while (lk.len % 8) rch_buf_u8(&lk, 0);
     rebase_off = base_off; rebase_size = lk.len;
+    if (nex) { /* bind each GOT slot to its libSystem symbol */
+      size_t z;
+      for (z = 0; z < nex; z++) {
+        const char *nm = o->syms[ext[z]].name;
+        rch_buf_u8(&lk, 0x11);                 /* SET_DYLIB_ORDINAL_IMM 1 */
+        rch_buf_u8(&lk, 0x40);                 /* SET_SYMBOL_TRAILING_FLAGS_IMM 0 */
+        rch_buf_u8(&lk, '_'); rch_buf_put(&lk, nm, strlen(nm) + 1);
+        rch_buf_u8(&lk, 0x51);                 /* SET_TYPE_IMM pointer */
+        rch_buf_u8(&lk, 0x72);                 /* SET_SEGMENT_AND_OFFSET_ULEB segment 2 */
+        uleb(&lk, slot[ext[z]] - data_seg_vm);
+        rch_buf_u8(&lk, 0x90);                 /* DO_BIND */
+      }
+      rch_buf_u8(&lk, 0x00);
+      while (lk.len % 8) rch_buf_u8(&lk, 0);
+      bind_off = base_off + rebase_size; bind_size = lk.len - rebase_size;
+    }
     strtab_off = base_off + lk.len;
     rch_buf_put(&lk, "\0\0\0\0\0\0\0\0", 8);
     link_off = base_off + lk.len;
@@ -288,6 +326,7 @@ int rch_exe_link_macho(const rch_obj *o, const char *entry, rch_buf *out, char *
       rch_buf_init(&cmds, o->host);
       (void)k;
       for (i = 0; i < nsec; i++) { if (cls[i] == 0 || cls[i] == 1) sectcnt_t++; if (cls[i] == 2 || cls[i] == 3) sectcnt_d++; }
+      if (nex) sectcnt_d++;
       (void)nsect_text; (void)nsect_data;
       /* signature size: header (20) + code directory (88 + ident + hashes) */
       {
@@ -345,6 +384,12 @@ int rch_exe_link_macho(const rch_obj *o, const char *entry, rch_buf *out, char *
           rch_buf_u32(&cmds, 3); rch_buf_u32(&cmds, 3); rch_buf_u32(&cmds, sectcnt_d); rch_buf_u32(&cmds, 0); ncmds++;
           {
             uint32_t seq = 0, seqb = 0;
+            if (nex) {
+              name16(&cmds, "__got"); name16(&cmds, "__DATA");
+              rch_buf_u64(&cmds, got_addr); rch_buf_u64(&cmds, nex * 8);
+              rch_buf_u32(&cmds, (uint32_t)(got_addr - BASE)); rch_buf_u32(&cmds, 3); rch_buf_u32(&cmds, 0); rch_buf_u32(&cmds, 0);
+              rch_buf_u32(&cmds, 6); rch_buf_u32(&cmds, 0); rch_buf_u32(&cmds, 0); rch_buf_u32(&cmds, 0); /* S_NON_LAZY_SYMBOL_POINTERS */
+            }
             for (i = 0; i < nsec; i++) if (cls[i] == 2 || cls[i] == 3) {
               char nm[16];
               bool bss = cls[i] == 3;
@@ -366,7 +411,8 @@ int rch_exe_link_macho(const rch_obj *o, const char *entry, rch_buf *out, char *
         /* dyld info (rebase only) */
         rch_buf_u32(&cmds, 0x80000022u); rch_buf_u32(&cmds, 48);
         rch_buf_u32(&cmds, (uint32_t)rebase_off); rch_buf_u32(&cmds, (uint32_t)rebase_size);
-        for (k2 = 0; k2 < 8; k2++) rch_buf_u32(&cmds, 0);
+        rch_buf_u32(&cmds, (uint32_t)bind_off); rch_buf_u32(&cmds, (uint32_t)bind_size);
+        for (k2 = 0; k2 < 6; k2++) rch_buf_u32(&cmds, 0);
         ncmds++;
         /* symtab, dysymtab */
         rch_buf_u32(&cmds, 2); rch_buf_u32(&cmds, 24); rch_buf_u32(&cmds, (uint32_t)strtab_off); rch_buf_u32(&cmds, 0); rch_buf_u32(&cmds, (uint32_t)strtab_off); rch_buf_u32(&cmds, 8); ncmds++;
@@ -397,6 +443,18 @@ int rch_exe_link_macho(const rch_obj *o, const char *entry, rch_buf *out, char *
         if (!file) { fail(err, errn, "out of memory", NULL); goto done; }
         memcpy(file, hdr.data, hdr.len);
         for (i = 0; i < nsec; i++) if (cls[i] >= 0 && cls[i] != 3 && img[i] && o->secs[i].data.len) memcpy(file + (addr[i] - BASE), img[i], o->secs[i].data.len);
+        for (i = 0; i < nex; i++) { /* stubs: jump through the bound GOT slot */
+          uint8_t *sp = helpers + stub_rel + i * 16;
+          uint64_t sa = hlp_base + stub_rel + i * 16, ga = got_addr + i * 8;
+          if (a64) {
+            int64_t dp = (int64_t)(ga >> 12) - (int64_t)(sa >> 12);
+            p32(sp, 0x90000010u | ((uint32_t)dp & 3u) << 29 | (((uint32_t)(dp >> 2)) & 0x7ffffu) << 5);
+            p32(sp + 4, 0xf9400210u | (uint32_t)((ga & 0xfffu) >> 3) << 10);
+            p32(sp + 8, 0xd61f0200u);
+          } else {
+            sp[0] = 0xff; sp[1] = 0x25; p32(sp + 2, (uint32_t)(int32_t)(int64_t)(ga - (sa + 6)));
+          }
+        }
         if (hlp_len) {
           memcpy(file + (hlp_base - BASE), helpers, hlp_len);
         }
@@ -431,7 +489,7 @@ int rch_exe_link_macho(const rch_obj *o, const char *entry, rch_buf *out, char *
     }
   }
 done:
-  free(cls); free(addr); free(symaddr); free(symok); free(rb); free(helpers); free(file);
+  free(ext); free(slot); free(cls); free(addr); free(symaddr); free(symok); free(rb); free(helpers); free(file);
   if (img) { for (i = 0; i < nsec; i++) free(img[i]); free(img); }
   rch_buf_free(&hdr);
   rch_buf_free(&lk);

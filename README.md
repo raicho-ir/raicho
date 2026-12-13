@@ -135,3 +135,5 @@ the first N parameters are fixed, the rest are variadic. The signature lists eve
 so each distinct call shape uses its own declaration or `call_indirect` signature. It matters on RISC-V (LP64D passes
 variadic floating-point arguments in integer registers); Win64 always mirrors the first four floating-point arguments in
 integer registers, SysV sets `al`, AArch64 Linux needs nothing. `tests/vararg_cross.sh` checks it against libc under qemu.
+
+The built-in Mach-O linker also resolves undefined symbols against libSystem (`puts`, `printf`, `getpid`, …) through a bound `__got` and per-import stubs, so macOS executables can call the C library without an external linker.

@@ -1,0 +1,15 @@
+; Calls libSystem through the built-in Mach-O linker's bound GOT/stubs.
+func @puts(ptr) -> i32 cc=c link=extern_decl
+func @getpid() -> i32 cc=c link=extern_decl
+global @msg: [14 x i8] const align=1 = bytes("6c696273797374656d206f6b0a00")
+
+func @main() -> i32 cc=c {
+entry():
+  %m = globaladdr @msg
+  %r = call @puts(%m)
+  %p = call @getpid()
+  %c = slt.i32 0, %p
+  %z = zext.i32 %c
+  %o = sub.i32 1, %z
+  ret %o
+}

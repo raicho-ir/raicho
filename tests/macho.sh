@@ -33,6 +33,15 @@ for spec in aarch64:arm64 x86_64:x86_64; do
       $T/n-$name > $T/n-$name.out 2>$T/err; cmp -s $T/n-$name.out samples/$name.expected || { echo "FAIL $t $name: built-in executable output differs"; head -3 $T/err; bad=$((bad+1)); }
     fi
   done
+  # libSystem imports through the built-in linker's bound GOT and stubs
+  n=$((n+1))
+  if ! $B exe tests/macho_libc.rcht -t $t-macos -o $T/libc 2>$T/err; then echo "FAIL $t libc: built-in link"; head -3 $T/err; bad=$((bad+1))
+  elif [ "$os" = Darwin ]; then
+    [ "$t" = aarch64 ] && { codesign -v $T/libc 2>$T/err || { echo "FAIL $t libc: codesign -v"; bad=$((bad+1)); }; }
+    [ "$($T/libc)" = "libsystem ok" ] || { echo "FAIL $t libc: output"; bad=$((bad+1)); }
+  else
+    llvm-objdump --macho --bind $T/libc 2>/dev/null | grep -q _puts || { echo "FAIL $t libc: no bind for _puts"; bad=$((bad+1)); }
+  fi
   for src in samples/*.rcht; do
     name=$(basename $src .rcht)
     [ $name = print ] || [ $name = tls ] && continue
