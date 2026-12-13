@@ -21,6 +21,18 @@ for spec in aarch64:arm64 x86_64:x86_64; do
       clang -arch $arch $T/abi.o tests/macho_abi.c -o $T/abi 2>$T/err && [ "$($T/abi)" = 108 ] || { echo "FAIL $t: C ABI interop"; head -3 $T/err; bad=$((bad+1)); }
     fi
   else echo "FAIL $t: cc macho_abi"; bad=$((bad+1)); fi
+  # the built-in linker: samples become macOS executables directly (run on macOS only)
+  for src in samples/*.rcht; do
+    name=$(basename $src .rcht)
+    [ $name = print ] || [ $name = tls ] && continue
+    n=$((n+1))
+    inputs="$src"; [ $name = hello ] || inputs="$src samples/print.rcht"
+    if ! $B exe $inputs -t $t-macos -o $T/n-$name 2>$T/err; then echo "FAIL $t $name: built-in link"; head -3 $T/err; bad=$((bad+1)); continue; fi
+    if [ "$os" = Darwin ]; then
+      if [ "$t" = aarch64 ]; then codesign -v $T/n-$name 2>$T/err || { echo "FAIL $t $name: codesign -v"; head -3 $T/err; bad=$((bad+1)); continue; }; fi
+      $T/n-$name > $T/n-$name.out 2>$T/err; cmp -s $T/n-$name.out samples/$name.expected || { echo "FAIL $t $name: built-in executable output differs"; head -3 $T/err; bad=$((bad+1)); }
+    fi
+  done
   for src in samples/*.rcht; do
     name=$(basename $src .rcht)
     [ $name = print ] || [ $name = tls ] && continue
