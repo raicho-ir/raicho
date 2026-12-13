@@ -367,6 +367,7 @@ rch_status rch_v1_obj_write(const rch_obj *o, rch_write_cb cb, void *ctx);
 #define RCH_EXE_ELF 0
 #define RCH_EXE_PE 1
 #define RCH_EXE_MZ 2
+#define RCH_EXE_MACHO 3 /* macOS Mach-O executable (x86-64 / arm64), ad-hoc signed */
 rch_status rch_v1_obj_write_exe(const rch_obj *o, int format, const char *entry, rch_write_cb cb, void *ctx,
                                 char *err, size_t errn);
 void rch_v1_obj_free(rch_obj *o);

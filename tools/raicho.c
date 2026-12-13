@@ -233,11 +233,11 @@ int main(int argc, char **argv) {
     rch_obj *o = NULL;
     rch_diag_list *dl = NULL;
     int format;
-    if (!fmt) fmt = strstr(target, "windows") || strstr(target, "mingw") ? "pe" : "elf";
-    format = !strcmp(fmt, "elf") ? RCH_EXE_ELF : !strcmp(fmt, "pe") ? RCH_EXE_PE : !strcmp(fmt, "mz") ? RCH_EXE_MZ : -1;
+    if (!fmt) fmt = strstr(target, "windows") || strstr(target, "mingw") ? "pe" : strstr(target, "macos") || strstr(target, "darwin") ? "macho" : "elf";
+    format = !strcmp(fmt, "elf") ? RCH_EXE_ELF : !strcmp(fmt, "pe") ? RCH_EXE_PE : !strcmp(fmt, "mz") ? RCH_EXE_MZ : !strcmp(fmt, "macho") ? RCH_EXE_MACHO : -1;
     if (!t) { fprintf(stderr, "raicho: unsupported target '%s'\n", target); rc = 2; }
     else if (!p) { fprintf(stderr, "raicho: bad preset '%s'\n", preset); rc = 2; }
-    else if (format < 0) { fprintf(stderr, "raicho: unknown format '%s' (elf, pe, mz)\n", fmt); rc = 2; }
+    else if (format < 0) { fprintf(stderr, "raicho: unknown format '%s' (elf, pe, mz, macho)\n", fmt); rc = 2; }
     else {
       rch_status st = RCH_OK;
       if (format != RCH_EXE_MZ) {
@@ -254,7 +254,7 @@ int main(int argc, char **argv) {
           st = rch_obj_write_exe(o, format, entry, write_cb, f, err, sizeof err);
           if (st != RCH_OK) { fprintf(stderr, "raicho: link failed: %s\n", err[0] ? err : "error"); rc = 1; }
           if (f != stdout) fclose(f);
-          if (st == RCH_OK && format == RCH_EXE_ELF && out && strcmp(out, "-")) chmod(out, 0755);
+          if (st == RCH_OK && (format == RCH_EXE_ELF || format == RCH_EXE_MACHO) && out && strcmp(out, "-")) chmod(out, 0755);
         }
       }
     }
