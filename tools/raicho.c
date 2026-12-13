@@ -25,7 +25,7 @@ static int usage(void) {
   fprintf(stderr,
           "usage: raicho <asm|dis|verify|opt|run|jit|cc|exe|link> input [options]\n"
           "  -o FILE      output file ('-' = stdout)\n"
-          "  -P PRESET    O0 | FAST | FULL | FULL+ | MAX | FULL@1.0\n"
+          "  --kernel     freestanding/kernel object: no unwind tables, no debug info\n  --no-unwind  omit .eh_frame/.pdata     -g0  omit line tables\n  -P PRESET    O0 | FAST | FULL | FULL+ | MAX | FULL@1.0\n"
           "  -f FUNC      function to run (run)\n"
           "  -t TARGET    target triple (cc, exe)\n"
           "  -F FORMAT    executable format: elf | pe | mz (exe)\n"
@@ -112,6 +112,7 @@ int main(int argc, char **argv) {
   uint64_t fuel = 0, args[64];
   size_t nargs = 0;
   int strict = 0, i, rc = 0;
+  unsigned copts = RCH_OPT_PIC;
   rch_module *m;
   const char *extra[64];
   size_t nextra = 0;
@@ -127,6 +128,9 @@ int main(int argc, char **argv) {
     else if (!strcmp(argv[i], "-e") && i + 1 < argc) entry = argv[++i];
     else if (!strcmp(argv[i], "--fuel") && i + 1 < argc) fuel = strtoull(argv[++i], NULL, 0);
     else if (!strcmp(argv[i], "--strict")) strict = 1;
+    else if (!strcmp(argv[i], "--kernel")) copts |= RCH_OPT_KERNEL;
+    else if (!strcmp(argv[i], "--no-unwind")) copts |= RCH_OPT_NO_UNWIND;
+    else if (!strcmp(argv[i], "-g0")) copts |= RCH_OPT_NO_DEBUG;
     else if (!in) in = argv[i];
     else if (!strcmp(cmd, "exe") && nextra < 64) extra[nextra++] = argv[i];
     else if (nargs < 64) args[nargs++] = argv[i][0] == '-' ? (uint64_t)strtoll(argv[i], NULL, 0) : strtoull(argv[i], NULL, 0);
@@ -215,7 +219,7 @@ int main(int argc, char **argv) {
     if (!t) { fprintf(stderr, "raicho: unsupported target '%s'\n", target); rc = 2; }
     else if (!p) { fprintf(stderr, "raicho: bad preset '%s'\n", preset); rc = 2; }
     else {
-      rch_status st = rch_compile_ex(m, t, p, RCH_RA_FAST, RCH_OPT_PIC, &o, &dl);
+      rch_status st = rch_compile_ex(m, t, p, RCH_RA_FAST, copts, &o, &dl);
       print_diags(in, dl);
       rch_diag_free(dl);
       if (st != RCH_OK) { fprintf(stderr, "raicho: compile failed (%d)\n", (int)st); rc = 1; }
@@ -241,7 +245,7 @@ int main(int argc, char **argv) {
     else {
       rch_status st = RCH_OK;
       if (format != RCH_EXE_MZ) {
-        st = rch_compile_ex(m, t, p, RCH_RA_FAST, RCH_OPT_PIC, &o, &dl);
+        st = rch_compile_ex(m, t, p, RCH_RA_FAST, copts, &o, &dl);
         print_diags(in, dl);
         rch_diag_free(dl);
       }

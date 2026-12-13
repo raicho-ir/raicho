@@ -1437,7 +1437,6 @@ rch_status rch_x86_64_emit(rch_module *m, int os, unsigned options, rch_obj **ou
   em E, *e = &E;
   rch_obj *o;
   size_t i;
-  (void)options;
   memset(e, 0, sizeof *e);
   o = rch_obj_new(m->host, ARCH_X86_64, os);
   if (!o) return RCH_ERR_NOMEM;
@@ -1462,8 +1461,8 @@ rch_status rch_x86_64_emit(rch_module *m, int os, unsigned options, rch_obj **ou
     emit_func(e, f);
     if (e->fail) { rch_v1_obj_free(o); return RCH_ERR_SELECT; }
   }
-  if (os == OS_WINDOWS) emit_pdata(e); else if (os == OS_LINUX) emit_ehframe(e);
-  if (os != OS_MACOS) rch_emit_dwarf(e->m, e->o, e->os, e->text_sec, e->fsym, e->lines, e->nlines, e->code->len);
+  if (!(options & RCH_OPT_NO_UNWIND)) { if (os == OS_WINDOWS) emit_pdata(e); else if (os == OS_LINUX) emit_ehframe(e); }
+  if (os != OS_MACOS && !(options & RCH_OPT_NO_DEBUG)) rch_emit_dwarf(e->m, e->o, e->os, e->text_sec, e->fsym, e->lines, e->nlines, e->code->len);
   if (os == OS_LINUX) rch_obj_add_section(o, ".note.GNU-stack", SEC_NOTE_STACK, 0, 1);
   *out = o;
   return RCH_OK;
