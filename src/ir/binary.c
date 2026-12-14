@@ -69,7 +69,7 @@ static void write_ins(wctx *w, const fmap *fm, const rch_ins *i) {
     if (oi->vmask & VB) b = mapv(fm, b);
     if (oi->vmask & VC) c = mapv(fm, c);
     switch (oi->cls) {
-      case CL_GLOBALADDR: a = map_sym(w, i->a); break;
+      case CL_GLOBALADDR: case CL_RAWCODE: a = map_sym(w, i->a); break;
       case CL_BR: a = write_edge(w, fm, &i->edges[0]); break;
       case CL_BRIF:
         b = write_edge(w, fm, &i->edges[0]);
@@ -663,7 +663,7 @@ rch_module *rch_binary_load(const rch_host_t *host, const void *bytes, size_t le
               in.b = in.c = 0;
               break;
             }
-            case CL_GLOBALADDR:
+            case CL_GLOBALADDR: case CL_RAWCODE:
               if (a >= nglob + nfunc) { VERR("V0007", "function %u: symbol out of range", (unsigned)fi); goto fail; }
               in.a = a < nglob ? a : ((a - nglob) | RCH_SYM_FUNC_BIT);
               break;

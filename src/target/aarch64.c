@@ -749,6 +749,7 @@ static bool lower_ins(em *e, const rch_ins *in, uint32_t bi) {
       }
       epilogue(e);
       return true;
+    case RCH_OP_RAWCODE: { const rch_global *g = &e->m->globals[in->a]; rch_buf_put(e->code, g->init, g->init_len); return true; }
     case RCH_OP_UNREACHABLE: w32(e, 0); return true;
     case RCH_OP_TRAP: trap_inline(e, in->a); return true;
     case RCH_OP_CALL: case RCH_OP_CALL_INDIRECT: lower_call(e, in); return true;

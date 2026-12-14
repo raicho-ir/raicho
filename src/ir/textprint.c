@@ -123,7 +123,7 @@ static void pins(pr *p, const rch_ins *i) {
       break;
     }
     case CL_SLOTADDR: rch_buf_printf(o, " %u", i->a); break;
-    case CL_GLOBALADDR: rch_buf_u8(o, ' '); psym(p, i->a); break;
+    case CL_GLOBALADDR: case CL_RAWCODE: rch_buf_u8(o, ' '); psym(p, i->a); break;
     case CL_ICONST: rch_buf_printf(o, " %lld", (long long)rch_sext_bits(rch_ins_imm64(i), rch_type_bits(i->type))); break;
     case CL_FCONST: rch_buf_printf(o, " 0x%llx", (unsigned long long)rch_ins_imm64(i)); break;
     case CL_BR: rch_buf_u8(o, ' '); pedge(p, &i->edges[0]); break;

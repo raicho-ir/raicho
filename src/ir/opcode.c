@@ -101,6 +101,7 @@ static const rch_opinfo table[] = {
     OP(0x0807, "armw.xor", CL_ARMW, VA | VB, T | OPF_ATOMIC | OPF_SIDEFX | OPF_MEMR | OPF_MEMW | OPF_TRAP),
     OP(0x0808, "acas", CL_ACAS, VA | VB | VC, T | OPF_ATOMIC | OPF_SIDEFX | OPF_MEMR | OPF_MEMW | OPF_TRAP),
     OP(0x0809, "fence", CL_FENCE, 0, OPF_ATOMIC | OPF_SIDEFX | OPF_MEMR | OPF_MEMW),
+    OP(0x080A, "rawcode", CL_RAWCODE, 0, OPF_SIDEFX | OPF_MEMR | OPF_MEMW),
 };
 
 size_t rch_opinfo_count(void) { return RCH_ARRAY_LEN(table); }

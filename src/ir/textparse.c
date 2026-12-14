@@ -531,7 +531,7 @@ static bool parse_instruction(parser *p) {
       i.a = (uint32_t)cur(p)->num;
       adv(p);
       break;
-    case CL_GLOBALADDR: {
+    case CL_GLOBALADDR: case CL_RAWCODE: {
       tok *n = cur(p);
       int32_t g;
       size_t q;

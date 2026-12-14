@@ -137,3 +137,10 @@ variadic floating-point arguments in integer registers); Win64 always mirrors th
 integer registers, SysV sets `al`, AArch64 Linux needs nothing. `tests/vararg_cross.sh` checks it against libc under qemu.
 
 The built-in Mach-O linker also resolves undefined symbols against libSystem (`puts`, `printf`, `getpid`, …) through a bound `__got` and per-import stubs, so macOS executables can call the C library without an external linker.
+
+## Optimisation, debug info, kernel code, inline machine code
+
+- `-P MAX` runs two rounds of inlining, folding, GVN and LICM (on top of `FULL+`'s unrolling).
+- Windows objects carry CodeView line tables (`.debug$S`/`.debug$T`); ELF objects carry DWARF 5.
+- `--kernel` (no unwind tables, no debug info), `--no-unwind` and `-g0` select freestanding output; the same bits exist as `RCH_OPT_KERNEL`, `RCH_OPT_NO_UNWIND`, `RCH_OPT_NO_DEBUG` for `rch_compile_ex`.
+- `rawcode @bytes` emits the bytes of a constant, initialised global in place (inline assembly for any backend, assembled by the caller). It is a memory/side-effect barrier for the optimiser; the bytes must preserve callee-saved registers and the stack pointer. The interpreter does not support it.

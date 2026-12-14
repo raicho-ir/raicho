@@ -241,7 +241,8 @@ typedef enum rch_op {
   RCH_OP_ALOAD = 0x0800, RCH_OP_ASTORE = 0x0801, RCH_OP_ARMW_XCHG = 0x0802,
   RCH_OP_ARMW_ADD = 0x0803, RCH_OP_ARMW_SUB = 0x0804, RCH_OP_ARMW_AND = 0x0805,
   RCH_OP_ARMW_OR = 0x0806, RCH_OP_ARMW_XOR = 0x0807, RCH_OP_ACAS = 0x0808,
-  RCH_OP_FENCE = 0x0809
+  RCH_OP_FENCE = 0x0809,
+  RCH_OP_RAWCODE = 0x080A /* rawcode @bytes: emit a constant global's bytes as machine code (inline assembly) */
 } rch_op;
 
 /* generic constructors; the rch_add(...) style macros below wrap them */

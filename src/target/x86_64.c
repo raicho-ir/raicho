@@ -888,6 +888,7 @@ static bool lower_ins(em *e, const rch_ins *in, uint32_t bi, uint32_t nblocks) {
       for (k = 0; (int)k < e->nsaved; k++) op_m(e, 0, 1, 0x8b, 1, e->saved_reg[k], RBP, e->saved_off[k]);
       u8(e, 0xc9); u8(e, 0xc3);
       return true;
+    case RCH_OP_RAWCODE: { const rch_global *g = &e->m->globals[in->a]; rch_buf_put(e->code, g->init, g->init_len); return true; }
     case RCH_OP_UNREACHABLE: u8(e, 0x0f); u8(e, 0x0b); return true;
     case RCH_OP_TRAP: mov_ri(e, RAX, in->a); u8(e, 0x0f); u8(e, 0x0b); return true;
     case RCH_OP_CALL: case RCH_OP_CALL_INDIRECT: lower_call(e, in); return true;

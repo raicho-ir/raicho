@@ -176,6 +176,10 @@ static void check_ins(vctx *c, const rch_ins *i, const rch_block *b) {
       if ((i->a & RCH_SYM_FUNC_BIT) ? (i->a & ~RCH_SYM_FUNC_BIT) >= m->nfuncs : i->a >= m->nglobals)
         E(c, "V0007", "symbol out of range");
       break;
+    case CL_RAWCODE:
+      if ((i->a & RCH_SYM_FUNC_BIT) || i->a >= m->nglobals || !m->globals[i->a].has_init || !m->globals[i->a].init_len)
+        E(c, "V0007", "rawcode needs an initialized data global");
+      break;
     case CL_MEMCPY:
       check_type_eq(c, i->a, RCH_PTR, "destination");
       check_type_eq(c, i->b, RCH_PTR, "source");

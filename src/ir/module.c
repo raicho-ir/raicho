@@ -297,7 +297,7 @@ bool rch_ins_has_result(const rch_module *m, const rch_ins *i) {
   if (!oi) return false;
   switch (oi->cls) {
     case CL_STORE: case CL_MEMCPY: case CL_MEMSET: case CL_BR: case CL_BRIF: case CL_SWITCH:
-    case CL_RET: case CL_UNREACHABLE: case CL_TRAP: case CL_ASTORE: case CL_FENCE:
+    case CL_RET: case CL_UNREACHABLE: case CL_TRAP: case CL_ASTORE: case CL_FENCE: case CL_RAWCODE:
       return false;
     case CL_CALL:
       return i->a < m->nfuncs && m->sigs[m->funcs[i->a]->sig].ret != RCH_VOID;

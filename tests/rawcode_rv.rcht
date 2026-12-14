@@ -1,0 +1,9 @@
+; inline machine code: the bytes of a constant global are emitted in place (two no-ops)
+global @nops: [8 x i8] const align=1 = bytes("1300000013000000")
+func @t(i64) -> i64 cc=c {
+entry(%x: i64):
+  rawcode @nops
+  %y = add.i64 %x, 41
+  rawcode @nops
+  ret %y
+}

@@ -13,6 +13,12 @@ for t in x86_64-linux aarch64-linux riscv64-linux x86_64-windows; do
   $B cc tests/ir/debug.rcht -t $t --kernel -o $T/k.o || bad=1
   llvm-objdump -h $T/k.o | grep -q "eh_frame\|debug\|pdata" && { echo "FAIL: --kernel kept unwind/debug sections for $t"; bad=1; }
 done
+# rawcode (inline machine code): the bytes land in the instruction stream and the function still runs
+[ "$($B jit tests/rawcode_x86.rcht -f t 1 2>&1)" = "ok 42" ] || { echo "FAIL: rawcode jit"; bad=1; }
+for a in x86:x86_64 a64:aarch64 rv:riscv64; do
+  $B cc tests/rawcode_${a%%:*}.rcht -t ${a#*:}-linux -P MAX -o $T/r.o || bad=1
+  [ "$(llvm-objdump -d $T/r.o | grep -c nop)" -ge 2 ] || { echo "FAIL: rawcode bytes missing for ${a#*:}"; bad=1; }
+done
 rm -rf $T
 echo "codeview: $bad failures"
 [ $bad -eq 0 ]
