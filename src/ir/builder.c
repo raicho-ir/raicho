@@ -3,7 +3,12 @@
 
 struct rch_builder {
   rch_block *b;
+  uint32_t loc; /* current debug location (0 = none) */
 };
+
+void rch_v1_builder_set_loc(rch_builder *b, const char *file, uint32_t line, uint32_t col) {
+  b->loc = file ? rch_loc_intern(b->b->func->m, rch_file_intern(b->b->func->m, file), line, col) : 0;
+}
 
 rch_builder *rch_v1_builder_at(rch_block *b) {
   rch_builder *x = rch_arena_alloc(&b->func->m->arena, sizeof *x, 8);
@@ -23,6 +28,7 @@ static rch_ins blank(unsigned op, unsigned type) {
 static rch_val emit(rch_builder *b, rch_ins *i) {
   rch_func *f = b->b->func;
   if (rch_ins_has_result(f->m, i)) i->res = rch_func_newval(f, rch_ins_result_type(f->m, i));
+  i->loc = b->loc;
   rch_block_append(b->b, i);
   return i->res;
 }

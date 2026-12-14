@@ -210,6 +210,8 @@ rch_block *rch_v1_block_new(rch_func *f, size_t nargs, const rch_type *argtypes)
 rch_val rch_v1_block_arg(rch_block *b, size_t i);
 void rch_v1_block_set_label(rch_block *b, const char *label);
 rch_builder *rch_v1_builder_at(rch_block *b);
+/* Debug location for the instructions built next (file NULL clears it). */
+void rch_v1_builder_set_loc(rch_builder *b, const char *file, uint32_t line, uint32_t col);
 
 /* opcode numbers are permanent (spec section 5) */
 typedef enum rch_op {
@@ -423,6 +425,7 @@ void rch_v1_jit_free(rch_jit *j);
 #define rch_br rch_v1_br
 #define rch_brif rch_v1_brif
 #define rch_builder_at rch_v1_builder_at
+#define rch_builder_set_loc rch_v1_builder_set_loc
 #define rch_call rch_v1_call
 #define rch_call_indirect rch_v1_call_indirect
 #define rch_compile rch_v1_compile
