@@ -180,6 +180,7 @@ uint32_t rch_v1_module_optional_exts(const rch_module *m);
 
 /* signatures */
 rch_sig rch_v1_sig_new(rch_module *m, rch_type ret, const rch_type *params, size_t nparams);
+rch_sig rch_v1_sig_new_va(rch_module *m, rch_type ret, const rch_type *params, size_t nparams, size_t nfixed);
 
 /* functions */
 rch_func *rch_v1_func_new(rch_module *m, const char *name, rch_sig sig, rch_cc cc);
@@ -424,6 +425,7 @@ void rch_v1_jit_free(rch_jit *j);
 #define rch_block_set_label rch_v1_block_set_label
 #define rch_br rch_v1_br
 #define rch_brif rch_v1_brif
+#define rch_sig_new_va rch_v1_sig_new_va
 #define rch_builder_at rch_v1_builder_at
 #define rch_builder_set_loc rch_v1_builder_set_loc
 #define rch_call rch_v1_call

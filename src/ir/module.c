@@ -65,6 +65,19 @@ rch_sig rch_v1_sig_new(rch_module *m, rch_type ret, const rch_type *params, size
   return r;
 }
 
+/* Variadic signature: nfixed leading parameters are fixed, the rest are the variadic arguments of one call site. */
+rch_sig rch_v1_sig_new_va(rch_module *m, rch_type ret, const rch_type *params, size_t nparams, size_t nfixed) {
+  uint8_t tmp[256] = {0};
+  uint8_t *p = tmp;
+  size_t i;
+  uint32_t r;
+  if (nparams > sizeof tmp) p = rch_host_alloc(m->host, nparams, 1);
+  for (i = 0; i < nparams; i++) p[i] = (uint8_t)params[i];
+  r = rch_sig_intern(m, (unsigned)((nfixed + 1) << 8), ret, p, nparams);
+  if (p != tmp) rch_host_free(m->host, p, nparams, 1);
+  return r;
+}
+
 const rch_sigdef *rch_func_sigdef(const rch_func *f) { return &f->m->sigs[f->sig]; }
 
 uint32_t rch_loc_intern(rch_module *m, uint32_t file, uint32_t line, uint32_t col) {
