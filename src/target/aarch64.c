@@ -480,11 +480,11 @@ static void lower_call(em *e, const rch_ins *in) {
     ld(e, X9, in->args[k], EXT_Z);
     st_mem(e, X9, SPR, soff[k], ssz[k]);
   }
-  if (in->op == RCH_OP_CALL_INDIRECT) ld(e, X16, in->a, EXT_Z);
   for (k = 0; k < in->nargs; k++) {
     if (kind[k] == 0xff) continue;
     if (kind[k] >= 0x40) ldf(e, kind[k] - 0x40, in->args[k]); else ld(e, kind[k], in->args[k], EXT_Z);
   }
+  if (in->op == RCH_OP_CALL_INDIRECT) ld(e, X16, in->a, EXT_Z);
   if (in->op == RCH_OP_CALL) {
     w32(e, 0x94000000u);
     rch_obj_add_reloc(e->o, e->text_sec, e->code->len - 4, RELOC_CALL, e->fsym[in->a], 0);

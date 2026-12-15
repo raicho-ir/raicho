@@ -538,11 +538,11 @@ static void lower_call(em *e, const rch_ins *in) {
     ld(e, T0, in->args[k], EXT_Z);
     memop(e, true, 0x23, 3, T0, SP, 8 * si++);
   }
-  if (in->op == RCH_OP_CALL_INDIRECT) ld(e, T6, in->a, EXT_Z);
   for (k = 0; k < in->nargs; k++) {
     if (kind[k] == 0xff) continue;
     if (kind[k] >= 0x40) ldf(e, 10 + kind[k] - 0x40, in->args[k]); else ldarg(e, A0 + kind[k], in->args[k]);
   }
+  if (in->op == RCH_OP_CALL_INDIRECT) ld(e, T6, in->a, EXT_Z);
   if (in->op == RCH_OP_CALL) {
     w32(e, 0x17u | (uint32_t)RA << 7);                         /* auipc ra, 0 */
     w32(e, it(0x67, 0, RA, RA, 0));                            /* jalr ra, 0(ra) */
