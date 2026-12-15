@@ -46,6 +46,13 @@ $(B)/libraicho.a: $(LIBOBJ)
 	@rm -f $@
 	$(AR) rcs $@ $^
 
+# Windows-style name for the same archive (also built with WINLIB=1)
+ifneq (,$(or $(WINLIB),$(findstring Windows,$(OS))))
+all: $(B)/raicho.lib
+$(B)/raicho.lib: $(B)/libraicho.a
+	cp $< $@
+endif
+
 $(B)/raicho$(EXE): $(TOOLOBJ) $(B)/libraicho.a
 	$(CC) $(ALL_CFLAGS) $(TOOLOBJ) $(B)/libraicho.a -o $@ $(LDLIBS)
 
