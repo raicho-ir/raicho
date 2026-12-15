@@ -1,0 +1,31 @@
+; dynamic stack allocation: fill and sum a runtime-sized buffer, with save/restore
+func @sum(i64) -> i64 cc=c {
+entry(%n: i64):
+  %sp = ssave
+  %sz = mul.i64 %n, 8
+  %p = salloc %sz
+  br head(0, 0, %n, %p, %sp)
+head(%i: i64, %acc: i64, %n: i64, %p: ptr, %sp: ptr):
+  %c = slt.i64 %i, %n
+  brif %c, body(%i, %acc, %n, %p, %sp), done(%acc, %sp)
+body(%i: i64, %acc: i64, %n: i64, %p: ptr, %sp: ptr):
+  %o = mul.i64 %i, 8
+  %q = ptradd %p, %o
+  store.i64 %q, %i
+  %v = load.i64 %q
+  %a2 = add.i64 %acc, %v
+  %i2 = add.i64 %i, 1
+  br head(%i2, %a2, %n, %p, %sp)
+done(%r: i64, %sp: ptr):
+  srestore %sp
+  ret %r
+}
+func @main() -> i32 cc=c {
+entry():
+  %r = call @sum(10)
+  %r2 = call @sum(100)
+  %t = add.i64 %r, %r2
+  %bad = ne.i64 %t, 4995
+  %x = zext.i32 %bad
+  ret %x
+}

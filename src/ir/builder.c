@@ -113,6 +113,20 @@ rch_val rch_v1_getret2(rch_builder *b, rch_type t) {
   rch_ins i = blank(RCH_OP_GETRET2, t);
   return emit(b, &i);
 }
+rch_val rch_v1_salloc(rch_builder *b, rch_val size) {
+  rch_ins i = blank(RCH_OP_SALLOC, RCH_PTR);
+  i.a = size;
+  return emit(b, &i);
+}
+rch_val rch_v1_ssave(rch_builder *b) {
+  rch_ins i = blank(RCH_OP_SSAVE, RCH_PTR);
+  return emit(b, &i);
+}
+void rch_v1_srestore(rch_builder *b, rch_val p) {
+  rch_ins i = blank(RCH_OP_SRESTORE, RCH_VOID);
+  i.a = p;
+  emit(b, &i);
+}
 rch_val rch_v1_argarea(rch_builder *b) {
   rch_ins i = blank(RCH_OP_ARGAREA, RCH_PTR);
   return emit(b, &i);

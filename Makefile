@@ -69,7 +69,8 @@ aliases:
 	sh tools/genaliases.sh
 
 check: $(B)/raicho$(EXE)
-	sh tests/ret2.sh
+	sh tests/multi.sh ret2
+	sh tests/multi.sh salloc
 	sh tests/run.sh
 	sh tests/native.sh
 	sh tests/native_a64.sh

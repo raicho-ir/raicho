@@ -327,7 +327,7 @@ bool rch_ins_has_result(const rch_module *m, const rch_ins *i) {
   if (!oi) return false;
   switch (oi->cls) {
     case CL_STORE: case CL_MEMCPY: case CL_MEMSET: case CL_BR: case CL_BRIF: case CL_SWITCH:
-    case CL_RET: case CL_UNREACHABLE: case CL_TRAP: case CL_ASTORE: case CL_FENCE: case CL_RAWCODE: case CL_SETRET2:
+    case CL_RET: case CL_UNREACHABLE: case CL_TRAP: case CL_ASTORE: case CL_FENCE: case CL_RAWCODE: case CL_SETRET2: case CL_SRESTORE:
       return false;
     case CL_CALL:
       return i->a < m->nfuncs && m->sigs[m->funcs[i->a]->sig].ret != RCH_VOID;
@@ -342,7 +342,7 @@ unsigned rch_ins_result_type(const rch_module *m, const rch_ins *i) {
   if (!oi || !rch_ins_has_result(m, i)) return RCH_VOID;
   switch (oi->cls) {
     case CL_CMP: case CL_FCMP: case CL_OVF: return RCH_I8;
-    case CL_SLOTADDR: case CL_GLOBALADDR: case CL_PTRADD: case CL_ARGAREA: return RCH_PTR;
+    case CL_SLOTADDR: case CL_GLOBALADDR: case CL_PTRADD: case CL_ARGAREA: case CL_SALLOC: case CL_SSAVE: return RCH_PTR;
     case CL_CALL: return m->sigs[m->funcs[i->a]->sig].ret;
     case CL_CALLI: return m->sigs[i->aux].ret;
     default: return i->type;

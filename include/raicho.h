@@ -253,6 +253,9 @@ typedef enum rch_op {
   RCH_OP_ARMW_ADD = 0x0803, RCH_OP_ARMW_SUB = 0x0804, RCH_OP_ARMW_AND = 0x0805,
   RCH_OP_ARMW_OR = 0x0806, RCH_OP_ARMW_XOR = 0x0807, RCH_OP_ACAS = 0x0808,
   RCH_OP_FENCE = 0x0809,
+  RCH_OP_SALLOC = 0x080E,   /* salloc n: dynamic stack allocation of n bytes (i64), 16-byte aligned, released at function exit or by srestore */
+  RCH_OP_SSAVE = 0x080F,    /* ssave: current dynamic stack pointer */
+  RCH_OP_SRESTORE = 0x0810, /* srestore p: release everything allocated since the matching ssave */
   RCH_OP_SETRET2 = 0x080C, /* setret2.T v: second return register; must directly precede ret */
   RCH_OP_GETRET2 = 0x080D, /* getret2.T: second return register after a call with a two-register signature; must directly follow the call */
   RCH_OP_ARGAREA = 0x080B, /* argarea: address of the incoming argument area (first stack argument; Win64: home slot of parameter 0) */
@@ -271,6 +274,9 @@ rch_val rch_v1_load(rch_builder *b, rch_type t, rch_val addr, unsigned align);
 void rch_v1_store(rch_builder *b, rch_type t, rch_val addr, rch_val v, unsigned align);
 rch_val rch_v1_slotaddr(rch_builder *b, uint32_t slot);
 rch_val rch_v1_argarea(rch_builder *b);
+rch_val rch_v1_salloc(rch_builder *b, rch_val size);
+rch_val rch_v1_ssave(rch_builder *b);
+void rch_v1_srestore(rch_builder *b, rch_val p);
 void rch_v1_setret2(rch_builder *b, rch_type t, rch_val v);
 rch_val rch_v1_getret2(rch_builder *b, rch_type t);
 rch_val rch_v1_globaladdr(rch_builder *b, rch_sym s);
@@ -516,6 +522,9 @@ void rch_v1_jit_free(rch_jit *j);
 #define rch_sig_new2 rch_v1_sig_new2
 #define rch_slotaddr rch_v1_slotaddr
 #define rch_argarea rch_v1_argarea
+#define rch_salloc rch_v1_salloc
+#define rch_ssave rch_v1_ssave
+#define rch_srestore rch_v1_srestore
 #define rch_setret2 rch_v1_setret2
 #define rch_getret2 rch_v1_getret2
 #define rch_store rch_v1_store

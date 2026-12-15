@@ -908,6 +908,22 @@ static bool lower_ins(em *e, const rch_ins *in, uint32_t bi, uint32_t nblocks) {
       }
       return true;
     }
+    case RCH_OP_SALLOC:
+      ld(e, RAX, in->a, EXT_Z);
+      u8(e, 0x48); u8(e, 0x83); u8(e, 0xc0); u8(e, 0x0f);   /* add rax, 15 */
+      u8(e, 0x48); u8(e, 0x83); u8(e, 0xe0); u8(e, 0xf0);   /* and rax, -16 */
+      u8(e, 0x48); u8(e, 0x29); u8(e, 0xc4);                /* sub rsp, rax */
+      u8(e, 0x48); u8(e, 0x89); u8(e, 0xe0);                /* mov rax, rsp */
+      st(e, in->res, RAX);
+      return true;
+    case RCH_OP_SSAVE:
+      u8(e, 0x48); u8(e, 0x89); u8(e, 0xe0);
+      st(e, in->res, RAX);
+      return true;
+    case RCH_OP_SRESTORE:
+      ld(e, RAX, in->a, EXT_Z);
+      u8(e, 0x48); u8(e, 0x89); u8(e, 0xc4);                /* mov rsp, rax */
+      return true;
     case RCH_OP_ARGAREA:
       op_m(e, 0, 1, 0x8d, 1, RAX, RBP, 16);
       st(e, in->res, RAX);

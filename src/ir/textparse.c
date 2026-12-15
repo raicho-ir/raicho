@@ -504,7 +504,7 @@ static bool parse_instruction(parser *p) {
   i = mkins(oi->op, ty < 0 ? 0 : (unsigned)ty);
   switch (oi->cls) {
     case CL_BIN: case CL_CMP: case CL_FBIN: case CL_FCMP: case CL_OVF: case CL_ARMW: case CL_ASTORE:
-    case CL_STORE: case CL_PTRADD: case CL_SETRET2: case CL_UN: case CL_FUN: case CL_CONV: case CL_LOAD: case CL_ALOAD:
+    case CL_STORE: case CL_PTRADD: case CL_SETRET2: case CL_SALLOC: case CL_SRESTORE: case CL_UN: case CL_FUN: case CL_CONV: case CL_LOAD: case CL_ALOAD:
     case CL_MEMCPY: case CL_MEMSET: case CL_SELECT: case CL_ACAS: {
       uint32_t *slot[3];
       int n = 0, q;
@@ -627,7 +627,7 @@ static bool parse_instruction(parser *p) {
       if (i.a == RCH_NOVAL && n->line == opt->line && (n->kind == T_PCT || n->kind == T_NUM)) return false;
       break;
     }
-    case CL_UNREACHABLE: case CL_FENCE: case CL_GETRET2: case CL_ARGAREA: break;
+    case CL_UNREACHABLE: case CL_FENCE: case CL_GETRET2: case CL_ARGAREA: case CL_SSAVE: break;
     case CL_TRAP:
       if (cur(p)->kind != T_NUM) { ERR(p, "P0001", cur(p), "expected trap code"); return false; }
       i.a = (uint32_t)cur(p)->num;

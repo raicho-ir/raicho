@@ -5,7 +5,7 @@
 #define CALLER_LIMIT 200000u
 static bool has_argarea(const rch_func *f) {
   size_t b, j;
-  for (b = 0; b < f->nblocks; b++) for (j = 0; j < f->blocks[b]->nins; j++) if (f->blocks[b]->ins[j].op == RCH_OP_ARGAREA) return true;
+  for (b = 0; b < f->nblocks; b++) for (j = 0; j < f->blocks[b]->nins; j++) if (f->blocks[b]->ins[j].op == RCH_OP_ARGAREA || f->blocks[b]->ins[j].op == RCH_OP_SALLOC || f->blocks[b]->ins[j].op == RCH_OP_SSAVE) return true;
   return false;
 }
 

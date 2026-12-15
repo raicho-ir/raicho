@@ -241,6 +241,8 @@ static void check_ins(vctx *c, const rch_ins *i, const rch_block *b) {
         check_type_eq(c, i->a, sd->ret, "returned value");
       break;
     }
+    case CL_SALLOC: check_type_eq(c, i->a, RCH_I64, "allocation size"); break;
+    case CL_SRESTORE: check_type_eq(c, i->a, RCH_PTR, "saved stack pointer"); break;
     case CL_SETRET2: {
       const rch_sigdef *sd = rch_func_sigdef(c->f);
       size_t pos = (size_t)(i - b->ins), run = 1, q;

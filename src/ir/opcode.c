@@ -105,6 +105,9 @@ static const rch_opinfo table[] = {
     OP(0x080B, "argarea", CL_ARGAREA, 0, 0),
     OP(0x080C, "setret2", CL_SETRET2, VA, OPF_TYPED | OPF_SIDEFX),
     OP(0x080D, "getret2", CL_GETRET2, 0, OPF_TYPED | OPF_SIDEFX),
+    OP(0x080E, "salloc", CL_SALLOC, VA, OPF_SIDEFX),
+    OP(0x080F, "ssave", CL_SSAVE, 0, OPF_SIDEFX),
+    OP(0x0810, "srestore", CL_SRESTORE, VA, OPF_SIDEFX),
 };
 
 size_t rch_opinfo_count(void) { return RCH_ARRAY_LEN(table); }

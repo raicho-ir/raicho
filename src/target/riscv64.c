@@ -792,6 +792,23 @@ static bool lower_ins(em *e, const rch_ins *in, uint32_t bi) {
       }
       return true;
     }
+    case RCH_OP_SALLOC:
+      ld(e, T0, in->a, EXT_Z);
+      addi(e, T0, T0, 15);
+      li(e, T1, ~(uint64_t)15);
+      alu(e, 7, 0, T0, T0, T1);
+      w32(e, rt(0x33, 0, 0x20, SP, SP, T0));                /* sub sp, sp, t0 */
+      mv(e, T0, SP);
+      st(e, in->res, T0);
+      return true;
+    case RCH_OP_SSAVE:
+      mv(e, T0, SP);
+      st(e, in->res, T0);
+      return true;
+    case RCH_OP_SRESTORE:
+      ld(e, T0, in->a, EXT_Z);
+      mv(e, SP, T0);
+      return true;
     case RCH_OP_ARGAREA:
       addi(e, T0, S0, e->frame);
       st(e, in->res, T0);
