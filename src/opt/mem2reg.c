@@ -44,6 +44,21 @@ static uint32_t undef_for(m2r *c, uint32_t slot) {
     rch_ins z;
     unsigned t = c->ty[slot];
     memset(&z, 0, sizeof z);
+    if (t == RCH_PTR) { /* there is no pointer constant: inttoptr of an i64 zero */
+      rch_ins k;
+      memset(&k, 0, sizeof k);
+      k.res = rch_func_newval(f, RCH_I64);
+      k.op = RCH_OP_ICONST;
+      k.type = RCH_I64;
+      rch_block_insert(f->blocks[0], 0, &k);
+      z.res = rch_func_newval(f, RCH_PTR);
+      z.op = RCH_OP_INTTOPTR;
+      z.type = RCH_PTR;
+      z.a = k.res;
+      rch_block_insert(f->blocks[0], 1, &z);
+      c->undef[slot] = z.res;
+      return z.res;
+    }
     z.res = rch_func_newval(f, t);
     if (rch_type_is_float(t)) z.op = RCH_OP_FCONST; else z.op = RCH_OP_ICONST;
     z.type = (uint8_t)t;
