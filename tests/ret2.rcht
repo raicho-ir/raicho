@@ -1,0 +1,57 @@
+; two-register returns
+func @swap(i64, i64) -> i64+i64 cc=c {
+entry(%a: i64, %b: i64):
+  setret2.i64 %a
+  ret %b
+}
+func @fi(f64, i64) -> f64+i64 cc=c {
+entry(%a: f64, %b: i64):
+  setret2.i64 %b
+  ret %a
+}
+func @if(i64, f64) -> i64+f64 cc=c {
+entry(%a: i64, %b: f64):
+  setret2.f64 %b
+  ret %a
+}
+func @ff(f64, f64) -> f64+f64 cc=c {
+entry(%a: f64, %b: f64):
+  setret2.f64 %a
+  ret %b
+}
+func @main() -> i32 cc=c {
+entry():
+  %one = iconst.i64 1
+  %two = iconst.i64 2
+  %r1 = call @swap(%one, %two)
+  %r2 = getret2.i64
+  %bad1 = ne.i64 %r1, 2
+  %bad2 = ne.i64 %r2, 1
+  %fa = fconst.f64 1.5
+  %r3 = call @fi(%fa, %two)
+  %r4 = getret2.i64
+  %ebad3 = fcmp.eq.f64 %r3, %fa
+  %bad3 = xor.i8 %ebad3, 1
+  %bad4 = ne.i64 %r4, 2
+  %fb = fconst.f64 2.5
+  %r5 = call @if(%one, %fb)
+  %r6 = getret2.f64
+  %bad5 = ne.i64 %r5, 1
+  %ebad6 = fcmp.eq.f64 %r6, %fb
+  %bad6 = xor.i8 %ebad6, 1
+  %r7 = call @ff(%fa, %fb)
+  %r8 = getret2.f64
+  %ebad7 = fcmp.eq.f64 %r7, %fb
+  %bad7 = xor.i8 %ebad7, 1
+  %ebad8 = fcmp.eq.f64 %r8, %fa
+  %bad8 = xor.i8 %ebad8, 1
+  %x1 = or.i8 %bad1, %bad2
+  %x2 = or.i8 %bad3, %bad4
+  %x3 = or.i8 %bad5, %bad6
+  %x4 = or.i8 %bad7, %bad8
+  %y1 = or.i8 %x1, %x2
+  %y2 = or.i8 %x3, %x4
+  %z = or.i8 %y1, %y2
+  %res = zext.i32 %z
+  ret %res
+}

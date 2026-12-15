@@ -35,15 +35,18 @@ uint32_t rch_sig_intern(rch_module *m, unsigned cc, unsigned ret, const uint8_t 
   size_t i;
   rch_sigdef d;
   uint32_t fixed = cc >> 8;
+  unsigned ret2 = ret >> 4;
   cc &= 0xff;
+  ret &= 15;
   for (i = 0; i < m->nsigs; i++) {
     rch_sigdef *s = &m->sigs[i];
-    if (s->cc == cc && s->fixed == fixed && s->ret == ret && s->nparams == n && (n == 0 || !memcmp(s->params, params, n)))
+    if (s->cc == cc && s->fixed == fixed && s->ret == ret && s->ret2 == ret2 && s->nparams == n && (n == 0 || !memcmp(s->params, params, n)))
       return (uint32_t)i;
   }
   d.cc = (uint8_t)cc;
   d.fixed = fixed;
   d.ret = (uint8_t)ret;
+  d.ret2 = (uint8_t)ret2;
   d.nparams = (uint32_t)n;
   d.params = rch_arena_alloc(&m->arena, n ? n : 1, 1);
   if (n) memcpy(d.params, params, n);
@@ -61,6 +64,19 @@ rch_sig rch_v1_sig_new(rch_module *m, rch_type ret, const rch_type *params, size
   /* signatures built through the public API carry cc c; the function's own cc
    * is stored separately, so keep the signature cc-neutral (0). */
   r = rch_sig_intern(m, 0, ret, p, nparams);
+  if (p != tmp) rch_host_free(m->host, p, nparams, 1);
+  return r;
+}
+
+/* Signature with a second return register: aggregates of 9..16 bytes returned in two registers (use setret2/getret2). */
+rch_sig rch_v1_sig_new2(rch_module *m, rch_type ret, rch_type ret2, const rch_type *params, size_t nparams, size_t nfixed) {
+  uint8_t tmp[256] = {0};
+  uint8_t *p = tmp;
+  size_t i;
+  uint32_t r;
+  if (nparams > sizeof tmp) p = rch_host_alloc(m->host, nparams, 1);
+  for (i = 0; i < nparams; i++) p[i] = (uint8_t)params[i];
+  r = rch_sig_intern(m, nfixed == (size_t)-1 ? 0u : (unsigned)((nfixed + 1) << 8), (unsigned)ret | (unsigned)ret2 << 4, p, nparams);
   if (p != tmp) rch_host_free(m->host, p, nparams, 1);
   return r;
 }
@@ -174,7 +190,7 @@ rch_func *rch_v1_func_new(rch_module *m, const char *name, rch_sig sig, rch_cc c
   uint32_t real;
   if (sig >= m->nsigs) return NULL;
   s = &m->sigs[sig];
-  real = rch_sig_intern(m, (unsigned)cc, s->ret, s->params, s->nparams);
+  real = rch_sig_intern(m, (unsigned)cc, s->ret | s->ret2 << 4, s->params, s->nparams);
   return rch_func_create(m, name, real);
 }
 
@@ -310,7 +326,7 @@ bool rch_ins_has_result(const rch_module *m, const rch_ins *i) {
   if (!oi) return false;
   switch (oi->cls) {
     case CL_STORE: case CL_MEMCPY: case CL_MEMSET: case CL_BR: case CL_BRIF: case CL_SWITCH:
-    case CL_RET: case CL_UNREACHABLE: case CL_TRAP: case CL_ASTORE: case CL_FENCE: case CL_RAWCODE:
+    case CL_RET: case CL_UNREACHABLE: case CL_TRAP: case CL_ASTORE: case CL_FENCE: case CL_RAWCODE: case CL_SETRET2:
       return false;
     case CL_CALL:
       return i->a < m->nfuncs && m->sigs[m->funcs[i->a]->sig].ret != RCH_VOID;
@@ -361,7 +377,7 @@ rch_module *rch_module_clone(const rch_module *src) {
   m->req_exts = src->req_exts;
   m->opt_exts = src->opt_exts;
   for (i = 0; i < src->nsigs; i++)
-    rch_sig_intern(m, src->sigs[i].cc | src->sigs[i].fixed << 8, src->sigs[i].ret, src->sigs[i].params, src->sigs[i].nparams);
+    rch_sig_intern(m, src->sigs[i].cc | src->sigs[i].fixed << 8, src->sigs[i].ret | src->sigs[i].ret2 << 4, src->sigs[i].params, src->sigs[i].nparams);
   for (i = 0; i < src->nglobals; i++) {
     const rch_global *g = &src->globals[i];
     uint32_t n = rch_v1_global_new(m, g->name, g->size, g->align);

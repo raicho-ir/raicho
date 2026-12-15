@@ -232,12 +232,30 @@ static void check_ins(vctx *c, const rch_ins *i, const rch_block *b) {
     }
     case CL_RET: {
       const rch_sigdef *sd = rch_func_sigdef(c->f);
+      if (sd->ret2 && (i == b->ins || i[-1].op != RCH_OP_SETRET2)) E(c, "V0201", "ret in a two-register function needs a preceding setret2");
       if (sd->ret == RCH_VOID) {
         if (i->a != RCH_NOVAL) E(c, "V0201", "ret returns a value from a void function");
       } else if (i->a == RCH_NOVAL)
         E(c, "V0201", "ret without a value in a function returning %s", rch_type_name(sd->ret));
       else
         check_type_eq(c, i->a, sd->ret, "returned value");
+      break;
+    }
+    case CL_SETRET2: {
+      const rch_sigdef *sd = rch_func_sigdef(c->f);
+      if (!sd->ret2) E(c, "V0201", "setret2 in a function without a second return register");
+      else if (t != sd->ret2) E(c, "V0201", "setret2 type %s, the signature has %s", rch_type_name(t), rch_type_name(sd->ret2));
+      check_type_eq(c, i->a, t, "operand");
+      if ((size_t)(i - b->ins) + 1 >= b->nins || i[1].op != RCH_OP_RET) E(c, "V0201", "setret2 must directly precede ret");
+      break;
+    }
+    case CL_GETRET2: {
+      const rch_sigdef *sd = NULL;
+      if (i > b->ins) {
+        if (i[-1].op == RCH_OP_CALL && i[-1].a < m->nfuncs) sd = &m->sigs[m->funcs[i[-1].a]->sig];
+        else if (i[-1].op == RCH_OP_CALL_INDIRECT && i[-1].aux < m->nsigs) sd = &m->sigs[i[-1].aux];
+      }
+      if (!sd || sd->ret2 != t) E(c, "V0201", "getret2 must directly follow a call with a matching two-register signature");
       break;
     }
     case CL_CALL:

@@ -888,6 +888,22 @@ static bool lower_ins(em *e, const rch_ins *in, uint32_t bi, uint32_t nblocks) {
       for (k = 0; (int)k < e->nsaved; k++) op_m(e, 0, 1, 0x8b, 1, e->saved_reg[k], RBP, e->saved_off[k]);
       u8(e, 0xc9); u8(e, 0xc3);
       return true;
+    case RCH_OP_SETRET2: case RCH_OP_GETRET2: {
+      bool isset = in->op == RCH_OP_SETRET2;
+      unsigned r1 = isset ? e->m->sigs[e->f->sig].ret : 0, t2 = in->type;
+      if (!isset) {
+        const rch_ins *pc = in - 1;
+        r1 = e->m->sigs[pc->op == RCH_OP_CALL ? e->m->funcs[pc->a]->sig : pc->aux].ret;
+      }
+      if (t2 == RCH_F32 || t2 == RCH_F64) {
+        int x = (r1 == RCH_F32 || r1 == RCH_F64) ? 1 : 0;
+        if (isset) ldx(e, x, in->a); else stx(e, in->res, x);
+      } else {
+        int r = (r1 == RCH_F32 || r1 == RCH_F64) ? RAX : RDX;
+        if (isset) ld(e, r, in->a, EXT_Z); else st(e, in->res, r);
+      }
+      return true;
+    }
     case RCH_OP_ARGAREA:
       op_m(e, 0, 1, 0x8d, 1, RAX, RBP, 16);
       st(e, in->res, RAX);

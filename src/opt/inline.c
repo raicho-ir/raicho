@@ -194,6 +194,7 @@ void rch_pass_inline(rch_opt_ctx *ctx, rch_func *unused) {
         callee = m->funcs[in->a];
         if (callee == f || !callee->nblocks || g.rec[callee->index]) continue;
         if (callee->fflags & RCH_FN_NOINLINE) continue;
+        if (m->sigs[callee->sig].ret2) continue;
         if (has_argarea(callee)) continue;
         if (!(callee->fflags & RCH_FN_ALWAYS_INLINE) && func_size(callee) > INLINE_THRESHOLD) continue;
         if (func_size(f) > CALLER_LIMIT) continue;

@@ -83,6 +83,7 @@ static void psig(pr *p, const rch_sigdef *s) {
   }
   rch_buf_str(p->o, ") -> ");
   rch_buf_str(p->o, rch_type_name(s->ret));
+  if (s->ret2) { rch_buf_str(p->o, "+"); rch_buf_str(p->o, rch_type_name(s->ret2)); }
   rch_buf_str(p->o, " cc=");
   rch_buf_str(p->o, s->cc < 4 ? cc_n[s->cc] : "c");
   if (s->fixed) rch_buf_printf(p->o, " va=%u", (unsigned)(s->fixed - 1));
@@ -109,7 +110,7 @@ static void pins(pr *p, const rch_ins *i) {
   switch (oi->cls) {
     case CL_BIN: case CL_CMP: case CL_FBIN: case CL_FCMP: case CL_OVF: case CL_ASTORE: case CL_ARMW:
     case CL_STORE: case CL_PTRADD: case CL_MEMCPY: case CL_MEMSET: case CL_SELECT: case CL_ACAS:
-    case CL_UN: case CL_FUN: case CL_CONV: case CL_LOAD: case CL_ALOAD: {
+    case CL_UN: case CL_SETRET2: case CL_FUN: case CL_CONV: case CL_LOAD: case CL_ALOAD: {
       uint8_t vm = oi->vmask;
       rch_buf_u8(o, ' ');
       if (vm & VA) pval(p, i->a);
@@ -191,6 +192,7 @@ static void pfunc(pr *p, const rch_func *f) {
   }
   rch_buf_str(o, ") -> ");
   rch_buf_str(o, rch_type_name(s->ret));
+  if (s->ret2) { rch_buf_str(o, "+"); rch_buf_str(o, rch_type_name(s->ret2)); }
   rch_buf_str(o, " cc=");
   rch_buf_str(o, s->cc < 4 ? cc_n[s->cc] : "c");
   if (s->fixed) rch_buf_printf(o, " va=%u", (unsigned)(s->fixed - 1));

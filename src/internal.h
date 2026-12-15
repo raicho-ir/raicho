@@ -115,7 +115,7 @@ enum {
   CL_BIN, CL_UN, CL_CMP, CL_FBIN, CL_FUN, CL_FCMP, CL_CONV, CL_LOAD, CL_STORE, CL_SLOTADDR,
   CL_GLOBALADDR, CL_MEMCPY, CL_MEMSET, CL_PTRADD, CL_BR, CL_BRIF, CL_SWITCH, CL_RET,
   CL_UNREACHABLE, CL_CALL, CL_CALLI, CL_TRAP, CL_SELECT, CL_ICONST, CL_FCONST, CL_OVF,
-  CL_ALOAD, CL_ASTORE, CL_ARMW, CL_ACAS, CL_FENCE, CL_RAWCODE, CL_ARGAREA
+  CL_ALOAD, CL_ASTORE, CL_ARMW, CL_ACAS, CL_FENCE, CL_RAWCODE, CL_ARGAREA, CL_SETRET2, CL_GETRET2
 };
 
 #define OPF_TERM 0x01   /* terminator                                   */
@@ -196,7 +196,7 @@ struct rch_block {
 };
 
 typedef struct rch_sigdef {
-  uint8_t cc, ret;
+  uint8_t cc, ret, ret2; /* ret2: second return register (two-register aggregates), RCH_VOID if none */
   uint32_t fixed; /* 0 = not variadic, else (number of fixed parameters) + 1 */
   uint32_t nparams;
   uint8_t *params;

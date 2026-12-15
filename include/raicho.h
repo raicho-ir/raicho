@@ -180,6 +180,8 @@ uint32_t rch_v1_module_optional_exts(const rch_module *m);
 
 /* signatures */
 rch_sig rch_v1_sig_new(rch_module *m, rch_type ret, const rch_type *params, size_t nparams);
+/* nfixed == (size_t)-1: not variadic */
+rch_sig rch_v1_sig_new2(rch_module *m, rch_type ret, rch_type ret2, const rch_type *params, size_t nparams, size_t nfixed);
 rch_sig rch_v1_sig_new_va(rch_module *m, rch_type ret, const rch_type *params, size_t nparams, size_t nfixed);
 
 /* functions */
@@ -245,6 +247,8 @@ typedef enum rch_op {
   RCH_OP_ARMW_ADD = 0x0803, RCH_OP_ARMW_SUB = 0x0804, RCH_OP_ARMW_AND = 0x0805,
   RCH_OP_ARMW_OR = 0x0806, RCH_OP_ARMW_XOR = 0x0807, RCH_OP_ACAS = 0x0808,
   RCH_OP_FENCE = 0x0809,
+  RCH_OP_SETRET2 = 0x080C, /* setret2.T v: second return register; must directly precede ret */
+  RCH_OP_GETRET2 = 0x080D, /* getret2.T: second return register after a call with a two-register signature; must directly follow the call */
   RCH_OP_ARGAREA = 0x080B, /* argarea: address of the incoming argument area (first stack argument; Win64: home slot of parameter 0) */
   RCH_OP_RAWCODE = 0x080A /* rawcode @bytes: emit a constant global's bytes as machine code (inline assembly) */
 } rch_op;
@@ -501,6 +505,7 @@ void rch_v1_jit_free(rch_jit *j);
 #define rch_ret rch_v1_ret
 #define rch_select rch_v1_select
 #define rch_sig_new rch_v1_sig_new
+#define rch_sig_new2 rch_v1_sig_new2
 #define rch_slotaddr rch_v1_slotaddr
 #define rch_argarea rch_v1_argarea
 #define rch_store rch_v1_store

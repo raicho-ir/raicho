@@ -671,6 +671,22 @@ static bool lower_ins(em *e, const rch_ins *in, uint32_t bi) {
       add_imm(e, X9, FP, e->slot_off[in->a]);
       st(e, in->res, X9);
       return true;
+    case RCH_OP_SETRET2: case RCH_OP_GETRET2: {
+      bool isset = in->op == RCH_OP_SETRET2;
+      unsigned r1 = isset ? e->m->sigs[e->f->sig].ret : 0, t2 = in->type;
+      if (!isset) {
+        const rch_ins *pc = in - 1;
+        r1 = e->m->sigs[pc->op == RCH_OP_CALL ? e->m->funcs[pc->a]->sig : pc->aux].ret;
+      }
+      if (isf(t2)) {
+        int x = isf(r1) ? 1 : 0;
+        if (isset) ldf(e, x, in->a); else stf(e, in->res, x);
+      } else {
+        int r = isf(r1) ? X0 : 1;
+        if (isset) ld(e, r, in->a, EXT_Z); else st(e, in->res, r);
+      }
+      return true;
+    }
     case RCH_OP_ARGAREA:
       add_imm(e, X9, FP, e->frame);
       st(e, in->res, X9);
