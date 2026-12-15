@@ -35,18 +35,19 @@ uint32_t rch_sig_intern(rch_module *m, unsigned cc, unsigned ret, const uint8_t 
   size_t i;
   rch_sigdef d;
   uint32_t fixed = cc >> 8;
-  unsigned ret2 = ret >> 4;
+  unsigned ret2 = (ret >> 4) & 15, nr2 = ret2 ? ((ret >> 8) & 3) + 1 : 0;
   cc &= 0xff;
   ret &= 15;
   for (i = 0; i < m->nsigs; i++) {
     rch_sigdef *s = &m->sigs[i];
-    if (s->cc == cc && s->fixed == fixed && s->ret == ret && s->ret2 == ret2 && s->nparams == n && (n == 0 || !memcmp(s->params, params, n)))
+    if (s->cc == cc && s->fixed == fixed && s->ret == ret && s->ret2 == ret2 && s->nr2 == nr2 && s->nparams == n && (n == 0 || !memcmp(s->params, params, n)))
       return (uint32_t)i;
   }
   d.cc = (uint8_t)cc;
   d.fixed = fixed;
   d.ret = (uint8_t)ret;
   d.ret2 = (uint8_t)ret2;
+  d.nr2 = (uint8_t)nr2;
   d.nparams = (uint32_t)n;
   d.params = rch_arena_alloc(&m->arena, n ? n : 1, 1);
   if (n) memcpy(d.params, params, n);
@@ -69,14 +70,14 @@ rch_sig rch_v1_sig_new(rch_module *m, rch_type ret, const rch_type *params, size
 }
 
 /* Signature with a second return register: aggregates of 9..16 bytes returned in two registers (use setret2/getret2). */
-rch_sig rch_v1_sig_new2(rch_module *m, rch_type ret, rch_type ret2, const rch_type *params, size_t nparams, size_t nfixed) {
+rch_sig rch_v1_sig_new2(rch_module *m, rch_type ret, rch_type ret2, unsigned nret2, const rch_type *params, size_t nparams, size_t nfixed) {
   uint8_t tmp[256] = {0};
   uint8_t *p = tmp;
   size_t i;
   uint32_t r;
   if (nparams > sizeof tmp) p = rch_host_alloc(m->host, nparams, 1);
   for (i = 0; i < nparams; i++) p[i] = (uint8_t)params[i];
-  r = rch_sig_intern(m, nfixed == (size_t)-1 ? 0u : (unsigned)((nfixed + 1) << 8), (unsigned)ret | (unsigned)ret2 << 4, p, nparams);
+  r = rch_sig_intern(m, nfixed == (size_t)-1 ? 0u : (unsigned)((nfixed + 1) << 8), (unsigned)ret | (unsigned)ret2 << 4 | (nret2 > 1 ? (nret2 - 1u) << 8 : 0u), p, nparams);
   if (p != tmp) rch_host_free(m->host, p, nparams, 1);
   return r;
 }
@@ -190,7 +191,7 @@ rch_func *rch_v1_func_new(rch_module *m, const char *name, rch_sig sig, rch_cc c
   uint32_t real;
   if (sig >= m->nsigs) return NULL;
   s = &m->sigs[sig];
-  real = rch_sig_intern(m, (unsigned)cc, s->ret | s->ret2 << 4, s->params, s->nparams);
+  real = rch_sig_intern(m, (unsigned)cc, s->ret | s->ret2 << 4 | (s->nr2 ? (s->nr2 - 1u) << 8 : 0u), s->params, s->nparams);
   return rch_func_create(m, name, real);
 }
 
@@ -377,7 +378,7 @@ rch_module *rch_module_clone(const rch_module *src) {
   m->req_exts = src->req_exts;
   m->opt_exts = src->opt_exts;
   for (i = 0; i < src->nsigs; i++)
-    rch_sig_intern(m, src->sigs[i].cc | src->sigs[i].fixed << 8, src->sigs[i].ret | src->sigs[i].ret2 << 4, src->sigs[i].params, src->sigs[i].nparams);
+    rch_sig_intern(m, src->sigs[i].cc | src->sigs[i].fixed << 8, src->sigs[i].ret | src->sigs[i].ret2 << 4 | (src->sigs[i].nr2 ? (src->sigs[i].nr2 - 1u) << 8 : 0u), src->sigs[i].params, src->sigs[i].nparams);
   for (i = 0; i < src->nglobals; i++) {
     const rch_global *g = &src->globals[i];
     uint32_t n = rch_v1_global_new(m, g->name, g->size, g->align);

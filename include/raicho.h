@@ -34,6 +34,8 @@ typedef enum rch_type {
 
 /* OR into a signature parameter type: the argument always travels in the stack argument area (SysV memory-class aggregates, one i64 word each) */
 #define RCH_PARAM_STACK 0x80
+/* OR into a signature parameter type: hidden aggregate-return pointer; AArch64 passes it in x8, other targets treat it as an ordinary pointer */
+#define RCH_PARAM_SRET 0x40
 
 typedef enum rch_cc {
   RCH_CC_C = 0,
@@ -184,7 +186,8 @@ uint32_t rch_v1_module_optional_exts(const rch_module *m);
 /* signatures */
 rch_sig rch_v1_sig_new(rch_module *m, rch_type ret, const rch_type *params, size_t nparams);
 /* nfixed == (size_t)-1: not variadic */
-rch_sig rch_v1_sig_new2(rch_module *m, rch_type ret, rch_type ret2, const rch_type *params, size_t nparams, size_t nfixed);
+/* nret2: number of extra return registers (1..3) holding values of type ret2 */
+rch_sig rch_v1_sig_new2(rch_module *m, rch_type ret, rch_type ret2, unsigned nret2, const rch_type *params, size_t nparams, size_t nfixed);
 rch_sig rch_v1_sig_new_va(rch_module *m, rch_type ret, const rch_type *params, size_t nparams, size_t nfixed);
 
 /* functions */

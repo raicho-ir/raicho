@@ -364,7 +364,7 @@ static void lower_call(em *e, const rch_ins *in) {
   win = is_win64(e, sg->cc);
   gp = win ? gpw : gps;
   for (k = 0; k < in->nargs; k++) {
-    unsigned t = sg->params[k] & 0x7f;
+    unsigned t = sg->params[k] & 0x0f;
     bool fl = t == RCH_F32 || t == RCH_F64;
     if ((sg->params[k] & RCH_PARAM_STACK) && !win) kind[k] = 0xff;
     else if (win) kind[k] = k < 4 ? (uint8_t)(fl ? 1 + k : 0x20 + k) : 0xff;
@@ -892,8 +892,11 @@ static bool lower_ins(em *e, const rch_ins *in, uint32_t bi, uint32_t nblocks) {
     case RCH_OP_SETRET2: case RCH_OP_GETRET2: {
       bool isset = in->op == RCH_OP_SETRET2;
       unsigned r1 = isset ? e->m->sigs[e->f->sig].ret : 0, t2 = in->type;
+      unsigned idx = 0;
+      { const rch_ins *base = e->f->blocks[bi]->ins, *q = in; while (q > base && q[-1].op == in->op && idx < 4) { q--; idx++; } }
+      if (idx) { rch_diag_add(e->dl, "E0003", RCH_SEV_ERROR, (int32_t)e->f->index, -1, -1, "more than two return registers are not supported on this target"); e->fail = true; return true; }
       if (!isset) {
-        const rch_ins *pc = in - 1;
+        const rch_ins *pc = in - 1 - idx;
         r1 = e->m->sigs[pc->op == RCH_OP_CALL ? e->m->funcs[pc->a]->sig : pc->aux].ret;
       }
       if (t2 == RCH_F32 || t2 == RCH_F64) {

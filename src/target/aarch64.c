@@ -466,9 +466,10 @@ static void lower_call(em *e, const rch_ins *in) {
   if (in->op == RCH_OP_CALL) sg = &m->sigs[m->funcs[in->a]->sig]; else sg = &m->sigs[in->aux];
   if (in->nargs > 256) { e->fail = true; return; }
   for (k = 0; k < in->nargs; k++) {
-    unsigned t = sg->params[k] & 0x7f;
+    unsigned t = sg->params[k] & 0x0f;
     bool va = e->apple && sg->fixed && k >= sg->fixed - 1; /* Apple: variadic arguments are always on the stack */
-    if (va) kind[k] = 0xff;
+    if (sg->params[k] & RCH_PARAM_SRET) kind[k] = 8; /* x8 */
+    else if (va) kind[k] = 0xff;
     else if (isf(t)) kind[k] = nx < 8 ? (uint8_t)(0x40 + nx++) : 0xff;
     else kind[k] = ng < 8 ? (uint8_t)(ng++) : 0xff;
     if (kind[k] == 0xff) { soff[k] = stk_alloc(e, &so, t, va); ssz[k] = (e->apple && !va) ? rch_type_bytes(t) : 8; }
@@ -674,12 +675,14 @@ static bool lower_ins(em *e, const rch_ins *in, uint32_t bi) {
     case RCH_OP_SETRET2: case RCH_OP_GETRET2: {
       bool isset = in->op == RCH_OP_SETRET2;
       unsigned r1 = isset ? e->m->sigs[e->f->sig].ret : 0, t2 = in->type;
+      unsigned idx = 0;
+      { const rch_ins *base = e->f->blocks[bi]->ins, *q = in; while (q > base && q[-1].op == in->op && idx < 4) { q--; idx++; } }
       if (!isset) {
-        const rch_ins *pc = in - 1;
+        const rch_ins *pc = in - 1 - idx;
         r1 = e->m->sigs[pc->op == RCH_OP_CALL ? e->m->funcs[pc->a]->sig : pc->aux].ret;
       }
       if (isf(t2)) {
-        int x = isf(r1) ? 1 : 0;
+        int x = isf(r1) ? 1 + (int)idx : 0;
         if (isset) ldf(e, x, in->a); else stf(e, in->res, x);
       } else {
         int r = isf(r1) ? X0 : 1;
@@ -945,6 +948,10 @@ static void emit_func(em *e, rch_func *f) {
       unsigned t = f->vtype[eb->argv[k]];
       int32_t off = voff(eb->argv[k]);
       int vr = e->vreg[eb->argv[k]] >= 0 ? X19 + e->vreg[eb->argv[k]] : -1;
+      if (sg->params[k] & RCH_PARAM_SRET) {
+        if (vr >= 0) mov_rr(e, vr, 8); else st_mem(e, 8, FP, off, 8);
+        continue;
+      }
       if (isf(t)) {
         int fv = e->fvreg[eb->argv[k]];
         if (nx < 8) {

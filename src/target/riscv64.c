@@ -526,7 +526,7 @@ static void lower_call(em *e, const rch_ins *in) {
   if (in->op == RCH_OP_CALL) sg = &m->sigs[m->funcs[in->a]->sig]; else sg = &m->sigs[in->aux];
   if (in->nargs > 256) { e->fail = true; return; }
   for (k = 0; k < in->nargs; k++) {
-    unsigned t = sg->params[k] & 0x7f;
+    unsigned t = sg->params[k] & 0x0f;
     bool vararg = sg->fixed && k >= sg->fixed - 1; /* LP64D: variadic arguments use the integer convention */
     if (isf(t) && !vararg) kind[k] = nx < 8 ? (uint8_t)(0x40 + nx++) : 0xff;
     else kind[k] = ng < 8 ? (uint8_t)(ng++) : 0xff;
@@ -776,8 +776,11 @@ static bool lower_ins(em *e, const rch_ins *in, uint32_t bi) {
     case RCH_OP_SETRET2: case RCH_OP_GETRET2: {
       bool isset = in->op == RCH_OP_SETRET2;
       unsigned r1 = isset ? e->m->sigs[e->f->sig].ret : 0, t2 = in->type;
+      unsigned idx = 0;
+      { const rch_ins *base = e->f->blocks[bi]->ins, *q = in; while (q > base && q[-1].op == in->op && idx < 4) { q--; idx++; } }
+      if (idx) { rch_diag_add(e->dl, "E0003", RCH_SEV_ERROR, (int32_t)e->f->index, -1, -1, "more than two return registers are not supported on this target"); e->fail = true; return true; }
       if (!isset) {
-        const rch_ins *pc = in - 1;
+        const rch_ins *pc = in - 1 - idx;
         r1 = e->m->sigs[pc->op == RCH_OP_CALL ? e->m->funcs[pc->a]->sig : pc->aux].ret;
       }
       if (isf(t2)) {

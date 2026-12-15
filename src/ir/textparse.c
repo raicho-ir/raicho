@@ -199,7 +199,7 @@ static bool lex(parser *p, const char *src, size_t len) {
       t.kind = T_ARROW;
       t.n = 2;
       i += 2;
-    } else if (strchr("(){}[],:=+!", c)) {
+    } else if (strchr("(){}[],:=+!&*", c)) {
       t.kind = T_PUNCT;
       t.n = 1;
       i++;
@@ -428,6 +428,7 @@ static bool parse_sig_inline(parser *p, uint32_t *sigout) {
       int ty = parse_type(p);
       if (ty < 0 || np >= 256) return false;
       if (accept(p, '!')) ty |= 0x80;
+      if (accept(p, '&')) ty |= 0x40;
       params[np++] = (uint8_t)ty;
     } while (accept(p, ','));
   }
@@ -436,7 +437,16 @@ static bool parse_sig_inline(parser *p, uint32_t *sigout) {
     adv(p);
     ret = parse_type(p);
     if (ret < 0) return false;
-    if (accept(p, '+')) { int r2 = parse_type(p); if (r2 < 0) return false; ret |= r2 << 4; }
+    if (accept(p, '+')) {
+      int r2 = parse_type(p);
+      if (r2 < 0) return false;
+      ret |= r2 << 4;
+      if (accept(p, '*')) {
+        if (cur(p)->kind != T_NUM || cur(p)->num < 2 || cur(p)->num > 3) { ERR(p, "P0001", cur(p), "bad extra-return count"); return false; }
+        ret |= (int)(cur(p)->num - 1) << 8;
+        adv(p);
+      }
+    }
   }
   if (is_id(cur(p), "cc") && is_punct(peek(p, 1), '=')) {
     tok *c;
@@ -891,6 +901,7 @@ static bool parse_func_header(parser *p, rch_func **out, int pass, bool *has_bod
       if (ty < 0) return false;
       if (np >= 256) { ERR(p, "P0001", cur(p), "too many parameters"); return false; }
       if (accept(p, '!')) ty |= 0x80;
+      if (accept(p, '&')) ty |= 0x40;
       params[np++] = (uint8_t)ty;
     } while (accept(p, ','));
   }
@@ -899,7 +910,16 @@ static bool parse_func_header(parser *p, rch_func **out, int pass, bool *has_bod
     adv(p);
     ret = parse_type(p);
     if (ret < 0) return false;
-    if (accept(p, '+')) { int r2 = parse_type(p); if (r2 < 0) return false; ret |= r2 << 4; }
+    if (accept(p, '+')) {
+      int r2 = parse_type(p);
+      if (r2 < 0) return false;
+      ret |= r2 << 4;
+      if (accept(p, '*')) {
+        if (cur(p)->kind != T_NUM || cur(p)->num < 2 || cur(p)->num > 3) { ERR(p, "P0001", cur(p), "bad extra-return count"); return false; }
+        ret |= (int)(cur(p)->num - 1) << 8;
+        adv(p);
+      }
+    }
   }
   for (;;) {
     tok *t = cur(p);

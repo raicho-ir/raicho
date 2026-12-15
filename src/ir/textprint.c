@@ -79,12 +79,13 @@ static void psig(pr *p, const rch_sigdef *s) {
   rch_buf_u8(p->o, '(');
   for (k = 0; k < s->nparams; k++) {
     if (k) rch_buf_str(p->o, ", ");
-    rch_buf_str(p->o, rch_type_name(s->params[k] & 0x7f));
+    rch_buf_str(p->o, rch_type_name(s->params[k] & 0x0f));
     if (s->params[k] & 0x80) rch_buf_u8(p->o, '!');
+    if (s->params[k] & 0x40) rch_buf_u8(p->o, '&');
   }
   rch_buf_str(p->o, ") -> ");
   rch_buf_str(p->o, rch_type_name(s->ret));
-  if (s->ret2) { rch_buf_str(p->o, "+"); rch_buf_str(p->o, rch_type_name(s->ret2)); }
+  if (s->ret2) { rch_buf_str(p->o, "+"); rch_buf_str(p->o, rch_type_name(s->ret2)); if (s->nr2 > 1) rch_buf_printf(p->o, "*%u", (unsigned)s->nr2); }
   rch_buf_str(p->o, " cc=");
   rch_buf_str(p->o, s->cc < 4 ? cc_n[s->cc] : "c");
   if (s->fixed) rch_buf_printf(p->o, " va=%u", (unsigned)(s->fixed - 1));
@@ -189,12 +190,13 @@ static void pfunc(pr *p, const rch_func *f) {
   rch_buf_u8(o, '(');
   for (j = 0; j < s->nparams; j++) {
     if (j) rch_buf_str(o, ", ");
-    rch_buf_str(o, rch_type_name(s->params[j] & 0x7f));
+    rch_buf_str(o, rch_type_name(s->params[j] & 0x0f));
     if (s->params[j] & 0x80) rch_buf_u8(o, '!');
+    if (s->params[j] & 0x40) rch_buf_u8(o, '&');
   }
   rch_buf_str(o, ") -> ");
   rch_buf_str(o, rch_type_name(s->ret));
-  if (s->ret2) { rch_buf_str(o, "+"); rch_buf_str(o, rch_type_name(s->ret2)); }
+  if (s->ret2) { rch_buf_str(o, "+"); rch_buf_str(o, rch_type_name(s->ret2)); if (s->nr2 > 1) rch_buf_printf(o, "*%u", (unsigned)s->nr2); }
   rch_buf_str(o, " cc=");
   rch_buf_str(o, s->cc < 4 ? cc_n[s->cc] : "c");
   if (s->fixed) rch_buf_printf(o, " va=%u", (unsigned)(s->fixed - 1));

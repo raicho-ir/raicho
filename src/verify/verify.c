@@ -63,8 +63,8 @@ static void check_args(vctx *c, const rch_ins *i, const rch_sigdef *sd) {
   }
   for (k = 0; k < i->nargs; k++) {
     if (!val_ok(c, i->args[k], "call argument")) continue;
-    if (tv(c, i->args[k]) != (sd->params[k] & 0x7f))
-      E(c, "V0211", "call argument %u has type %s, expected %s", k, rch_type_name(tv(c, i->args[k])), rch_type_name(sd->params[k] & 0x7f));
+    if (tv(c, i->args[k]) != (sd->params[k] & 0x0f))
+      E(c, "V0211", "call argument %u has type %s, expected %s", k, rch_type_name(tv(c, i->args[k])), rch_type_name(sd->params[k] & 0x0f));
   }
 }
 
@@ -232,7 +232,7 @@ static void check_ins(vctx *c, const rch_ins *i, const rch_block *b) {
     }
     case CL_RET: {
       const rch_sigdef *sd = rch_func_sigdef(c->f);
-      if (sd->ret2 && (i == b->ins || i[-1].op != RCH_OP_SETRET2)) E(c, "V0201", "ret in a two-register function needs a preceding setret2");
+      if (sd->ret2 && (i == b->ins || i[-1].op != RCH_OP_SETRET2)) E(c, "V0201", "ret in a multi-register function needs a preceding setret2");
       if (sd->ret == RCH_VOID) {
         if (i->a != RCH_NOVAL) E(c, "V0201", "ret returns a value from a void function");
       } else if (i->a == RCH_NOVAL)
@@ -243,19 +243,24 @@ static void check_ins(vctx *c, const rch_ins *i, const rch_block *b) {
     }
     case CL_SETRET2: {
       const rch_sigdef *sd = rch_func_sigdef(c->f);
+      size_t pos = (size_t)(i - b->ins), run = 1, q;
       if (!sd->ret2) E(c, "V0201", "setret2 in a function without a second return register");
       else if (t != sd->ret2) E(c, "V0201", "setret2 type %s, the signature has %s", rch_type_name(t), rch_type_name(sd->ret2));
       check_type_eq(c, i->a, t, "operand");
-      if ((size_t)(i - b->ins) + 1 >= b->nins || i[1].op != RCH_OP_RET) E(c, "V0201", "setret2 must directly precede ret");
+      for (q = pos + 1; q < b->nins && b->ins[q].op == RCH_OP_SETRET2; q++) run++;
+      if (pos + run >= b->nins || b->ins[pos + run].op != RCH_OP_RET || (sd->ret2 && run > sd->nr2)) E(c, "V0201", "setret2 must directly precede ret (at most %u of them)", (unsigned)sd->nr2);
       break;
     }
     case CL_GETRET2: {
       const rch_sigdef *sd = NULL;
-      if (i > b->ins) {
-        if (i[-1].op == RCH_OP_CALL && i[-1].a < m->nfuncs) sd = &m->sigs[m->funcs[i[-1].a]->sig];
-        else if (i[-1].op == RCH_OP_CALL_INDIRECT && i[-1].aux < m->nsigs) sd = &m->sigs[i[-1].aux];
+      size_t q = (size_t)(i - b->ins), cnt = 0;
+      while (q > 0 && b->ins[q - 1].op == RCH_OP_GETRET2) { q--; cnt++; }
+      if (q > 0) {
+        const rch_ins *pc = &b->ins[q - 1];
+        if (pc->op == RCH_OP_CALL && pc->a < m->nfuncs) sd = &m->sigs[m->funcs[pc->a]->sig];
+        else if (pc->op == RCH_OP_CALL_INDIRECT && pc->aux < m->nsigs) sd = &m->sigs[pc->aux];
       }
-      if (!sd || sd->ret2 != t) E(c, "V0201", "getret2 must directly follow a call with a matching two-register signature");
+      if (!sd || sd->ret2 != t || cnt >= sd->nr2) E(c, "V0201", "getret2 must directly follow a call with a matching multi-register signature");
       break;
     }
     case CL_CALL:
@@ -344,7 +349,7 @@ static void verify_function(vctx *c, const rch_func *f) {
     if (e->nargs != sd->nparams) E(c, "V0104", "entry takes %u arguments, signature has %u", e->nargs, sd->nparams);
     else
       for (k = 0; k < e->nargs; k++)
-        if (e->argty[k] != (sd->params[k] & 0x7f)) { E(c, "V0104", "entry argument %u has type %s, signature has %s", k, rch_type_name(e->argty[k]), rch_type_name(sd->params[k])); break; }
+        if (e->argty[k] != (sd->params[k] & 0x0f)) { E(c, "V0104", "entry argument %u has type %s, signature has %s", k, rch_type_name(e->argty[k]), rch_type_name(sd->params[k])); break; }
   }
 
   /* ---- L2: types (one linear pass) */

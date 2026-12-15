@@ -196,7 +196,7 @@ struct rch_block {
 };
 
 typedef struct rch_sigdef {
-  uint8_t cc, ret, ret2; /* ret2: second return register (two-register aggregates), RCH_VOID if none */
+  uint8_t cc, ret, ret2, nr2; /* ret2: second return register (two-register aggregates), RCH_VOID if none */
   uint32_t fixed; /* 0 = not variadic, else (number of fixed parameters) + 1 */
   uint32_t nparams;
   uint8_t *params;
