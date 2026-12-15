@@ -526,7 +526,7 @@ static void lower_call(em *e, const rch_ins *in) {
   if (in->op == RCH_OP_CALL) sg = &m->sigs[m->funcs[in->a]->sig]; else sg = &m->sigs[in->aux];
   if (in->nargs > 256) { e->fail = true; return; }
   for (k = 0; k < in->nargs; k++) {
-    unsigned t = sg->params[k];
+    unsigned t = sg->params[k] & 0x7f;
     bool vararg = sg->fixed && k >= sg->fixed - 1; /* LP64D: variadic arguments use the integer convention */
     if (isf(t) && !vararg) kind[k] = nx < 8 ? (uint8_t)(0x40 + nx++) : 0xff;
     else kind[k] = ng < 8 ? (uint8_t)(ng++) : 0xff;

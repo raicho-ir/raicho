@@ -79,7 +79,8 @@ static void psig(pr *p, const rch_sigdef *s) {
   rch_buf_u8(p->o, '(');
   for (k = 0; k < s->nparams; k++) {
     if (k) rch_buf_str(p->o, ", ");
-    rch_buf_str(p->o, rch_type_name(s->params[k]));
+    rch_buf_str(p->o, rch_type_name(s->params[k] & 0x7f));
+    if (s->params[k] & 0x80) rch_buf_u8(p->o, '!');
   }
   rch_buf_str(p->o, ") -> ");
   rch_buf_str(p->o, rch_type_name(s->ret));
@@ -188,7 +189,8 @@ static void pfunc(pr *p, const rch_func *f) {
   rch_buf_u8(o, '(');
   for (j = 0; j < s->nparams; j++) {
     if (j) rch_buf_str(o, ", ");
-    rch_buf_str(o, rch_type_name(s->params[j]));
+    rch_buf_str(o, rch_type_name(s->params[j] & 0x7f));
+    if (s->params[j] & 0x80) rch_buf_u8(o, '!');
   }
   rch_buf_str(o, ") -> ");
   rch_buf_str(o, rch_type_name(s->ret));

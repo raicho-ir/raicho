@@ -32,6 +32,9 @@ typedef enum rch_type {
   RCH_V128 = 8 /* reserved (extension 0x01) */
 } rch_type;
 
+/* OR into a signature parameter type: the argument always travels in the stack argument area (SysV memory-class aggregates, one i64 word each) */
+#define RCH_PARAM_STACK 0x80
+
 typedef enum rch_cc {
   RCH_CC_C = 0,
   RCH_CC_FAST = 1,

@@ -364,9 +364,10 @@ static void lower_call(em *e, const rch_ins *in) {
   win = is_win64(e, sg->cc);
   gp = win ? gpw : gps;
   for (k = 0; k < in->nargs; k++) {
-    unsigned t = sg->params[k];
+    unsigned t = sg->params[k] & 0x7f;
     bool fl = t == RCH_F32 || t == RCH_F64;
-    if (win) kind[k] = k < 4 ? (uint8_t)(fl ? 1 + k : 0x20 + k) : 0xff;
+    if ((sg->params[k] & RCH_PARAM_STACK) && !win) kind[k] = 0xff;
+    else if (win) kind[k] = k < 4 ? (uint8_t)(fl ? 1 + k : 0x20 + k) : 0xff;
     else if (fl) kind[k] = nx < 8 ? (uint8_t)(1 + nx++) : 0xff;
     else kind[k] = ng < 6 ? (uint8_t)(0x20 + ng++) : 0xff;
     if (kind[k] == 0xff) ns++;
@@ -1314,7 +1315,7 @@ static void emit_func(em *e, rch_func *f) {
       int reg = -1, xr = -1;
       if (win) { if (k < 4) { if (fl) xr = (int)k; else reg = gpw[k]; } }
       else if (fl) { if (nx < 8) xr = (int)nx++; }
-      else if (ng < 6) reg = gp[ng++];
+      else if (ng < 6 && !(sg->params[k] & RCH_PARAM_STACK)) reg = gp[ng++];
       if (xr >= 0 && e->fvreg[eb->argv[k]] >= 0) op_r(e, 0, 0, 0x0f28, 2, e->fvreg[eb->argv[k]], xr);
       else if (xr >= 0) op_m(e, t == RCH_F32 ? 0xf3 : 0xf2, 0, 0x0f11, 2, xr, RBP, off);
       else if (reg >= 0) {

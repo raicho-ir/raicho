@@ -199,7 +199,7 @@ static bool lex(parser *p, const char *src, size_t len) {
       t.kind = T_ARROW;
       t.n = 2;
       i += 2;
-    } else if (strchr("(){}[],:=+", c)) {
+    } else if (strchr("(){}[],:=+!", c)) {
       t.kind = T_PUNCT;
       t.n = 1;
       i++;
@@ -427,6 +427,7 @@ static bool parse_sig_inline(parser *p, uint32_t *sigout) {
     do {
       int ty = parse_type(p);
       if (ty < 0 || np >= 256) return false;
+      if (accept(p, '!')) ty |= 0x80;
       params[np++] = (uint8_t)ty;
     } while (accept(p, ','));
   }
@@ -889,6 +890,7 @@ static bool parse_func_header(parser *p, rch_func **out, int pass, bool *has_bod
       int ty = parse_type(p);
       if (ty < 0) return false;
       if (np >= 256) { ERR(p, "P0001", cur(p), "too many parameters"); return false; }
+      if (accept(p, '!')) ty |= 0x80;
       params[np++] = (uint8_t)ty;
     } while (accept(p, ','));
   }

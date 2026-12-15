@@ -415,7 +415,7 @@ rch_module *rch_binary_load(const rch_host_t *host, const void *bytes, size_t le
     bool va = (cc & 0x80) != 0;
     cc &= 0x7f;
     if (sr.bad || np > sr.n - sr.pos) { VERR("V0007", "signature %u out of range", (unsigned)i); goto fail; }
-    for (j = 0; j < np; j++) if (sr.p[sr.pos + j] > RCH_V128) { VERR("V0007", "bad type id in signature"); goto fail; }
+    for (j = 0; j < np; j++) if ((sr.p[sr.pos + j] & 0x7f) > RCH_V128) { VERR("V0007", "bad type id in signature"); goto fail; }
     if (ret > 0xff || (ret & 15) > RCH_V128 || (ret >> 4) > RCH_V128 || cc > 3) { VERR("V0007", "bad signature header"); goto fail; }
     /* signatures keep the exact table order (no dedupe) */
     {

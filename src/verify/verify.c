@@ -63,8 +63,8 @@ static void check_args(vctx *c, const rch_ins *i, const rch_sigdef *sd) {
   }
   for (k = 0; k < i->nargs; k++) {
     if (!val_ok(c, i->args[k], "call argument")) continue;
-    if (tv(c, i->args[k]) != sd->params[k])
-      E(c, "V0211", "call argument %u has type %s, expected %s", k, rch_type_name(tv(c, i->args[k])), rch_type_name(sd->params[k]));
+    if (tv(c, i->args[k]) != (sd->params[k] & 0x7f))
+      E(c, "V0211", "call argument %u has type %s, expected %s", k, rch_type_name(tv(c, i->args[k])), rch_type_name(sd->params[k] & 0x7f));
   }
 }
 
@@ -344,7 +344,7 @@ static void verify_function(vctx *c, const rch_func *f) {
     if (e->nargs != sd->nparams) E(c, "V0104", "entry takes %u arguments, signature has %u", e->nargs, sd->nparams);
     else
       for (k = 0; k < e->nargs; k++)
-        if (e->argty[k] != sd->params[k]) { E(c, "V0104", "entry argument %u has type %s, signature has %s", k, rch_type_name(e->argty[k]), rch_type_name(sd->params[k])); break; }
+        if (e->argty[k] != (sd->params[k] & 0x7f)) { E(c, "V0104", "entry argument %u has type %s, signature has %s", k, rch_type_name(e->argty[k]), rch_type_name(sd->params[k])); break; }
   }
 
   /* ---- L2: types (one linear pass) */
