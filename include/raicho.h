@@ -265,6 +265,8 @@ rch_val rch_v1_load(rch_builder *b, rch_type t, rch_val addr, unsigned align);
 void rch_v1_store(rch_builder *b, rch_type t, rch_val addr, rch_val v, unsigned align);
 rch_val rch_v1_slotaddr(rch_builder *b, uint32_t slot);
 rch_val rch_v1_argarea(rch_builder *b);
+void rch_v1_setret2(rch_builder *b, rch_type t, rch_val v);
+rch_val rch_v1_getret2(rch_builder *b, rch_type t);
 rch_val rch_v1_globaladdr(rch_builder *b, rch_sym s);
 void rch_v1_memcpy(rch_builder *b, rch_val dst, rch_val src, rch_val len);
 void rch_v1_memset(rch_builder *b, rch_val dst, rch_val byte, rch_val len);
@@ -508,6 +510,8 @@ void rch_v1_jit_free(rch_jit *j);
 #define rch_sig_new2 rch_v1_sig_new2
 #define rch_slotaddr rch_v1_slotaddr
 #define rch_argarea rch_v1_argarea
+#define rch_setret2 rch_v1_setret2
+#define rch_getret2 rch_v1_getret2
 #define rch_store rch_v1_store
 #define rch_switch rch_v1_switch
 #define rch_sym_func rch_v1_sym_func

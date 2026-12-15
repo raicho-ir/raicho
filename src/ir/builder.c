@@ -104,6 +104,15 @@ rch_val rch_v1_slotaddr(rch_builder *b, uint32_t slot) {
   i.a = slot;
   return emit(b, &i);
 }
+void rch_v1_setret2(rch_builder *b, rch_type t, rch_val v) {
+  rch_ins i = blank(RCH_OP_SETRET2, t);
+  i.a = v;
+  emit(b, &i);
+}
+rch_val rch_v1_getret2(rch_builder *b, rch_type t) {
+  rch_ins i = blank(RCH_OP_GETRET2, t);
+  return emit(b, &i);
+}
 rch_val rch_v1_argarea(rch_builder *b) {
   rch_ins i = blank(RCH_OP_ARGAREA, RCH_PTR);
   return emit(b, &i);
