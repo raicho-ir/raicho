@@ -104,6 +104,10 @@ rch_val rch_v1_slotaddr(rch_builder *b, uint32_t slot) {
   i.a = slot;
   return emit(b, &i);
 }
+rch_val rch_v1_argarea(rch_builder *b) {
+  rch_ins i = blank(RCH_OP_ARGAREA, RCH_PTR);
+  return emit(b, &i);
+}
 rch_val rch_v1_globaladdr(rch_builder *b, rch_sym s) {
   rch_ins i = blank(RCH_OP_GLOBALADDR, RCH_PTR);
   i.a = s;

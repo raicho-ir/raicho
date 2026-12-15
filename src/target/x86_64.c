@@ -888,6 +888,10 @@ static bool lower_ins(em *e, const rch_ins *in, uint32_t bi, uint32_t nblocks) {
       for (k = 0; (int)k < e->nsaved; k++) op_m(e, 0, 1, 0x8b, 1, e->saved_reg[k], RBP, e->saved_off[k]);
       u8(e, 0xc9); u8(e, 0xc3);
       return true;
+    case RCH_OP_ARGAREA:
+      op_m(e, 0, 1, 0x8d, 1, RAX, RBP, 16);
+      st(e, in->res, RAX);
+      return true;
     case RCH_OP_RAWCODE: { const rch_global *g = &e->m->globals[in->a]; rch_buf_put(e->code, g->init, g->init_len); return true; }
     case RCH_OP_UNREACHABLE: u8(e, 0x0f); u8(e, 0x0b); return true;
     case RCH_OP_TRAP: mov_ri(e, RAX, in->a); u8(e, 0x0f); u8(e, 0x0b); return true;
@@ -1281,6 +1285,12 @@ static void emit_func(em *e, rch_func *f) {
     const rch_block *eb = f->blocks[0];
     bool win = is_win64(e, sg->cc);
     static const int gpw[4] = {RCX, RDX, R8, R9};
+    if (win) { /* functions that read their argument area expect the register arguments in the home slots */
+      bool ua = false;
+      for (bi = 0; bi < f->nblocks && !ua; bi++)
+        for (q = 0; q < f->blocks[bi]->nins; q++) if (f->blocks[bi]->ins[q].op == RCH_OP_ARGAREA) { ua = true; break; }
+      if (ua) for (k = 0; k < 4; k++) st_mem(e, RBP, 16 + 8 * (int32_t)k, gpw[k], 8);
+    }
     for (k = 0; k < eb->nargs; k++) {
       unsigned t = f->vtype[eb->argv[k]];
       int32_t off = voff(e, eb->argv[k]);

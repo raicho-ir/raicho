@@ -325,7 +325,7 @@ unsigned rch_ins_result_type(const rch_module *m, const rch_ins *i) {
   if (!oi || !rch_ins_has_result(m, i)) return RCH_VOID;
   switch (oi->cls) {
     case CL_CMP: case CL_FCMP: case CL_OVF: return RCH_I8;
-    case CL_SLOTADDR: case CL_GLOBALADDR: case CL_PTRADD: return RCH_PTR;
+    case CL_SLOTADDR: case CL_GLOBALADDR: case CL_PTRADD: case CL_ARGAREA: return RCH_PTR;
     case CL_CALL: return m->sigs[m->funcs[i->a]->sig].ret;
     case CL_CALLI: return m->sigs[i->aux].ret;
     default: return i->type;

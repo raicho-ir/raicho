@@ -671,6 +671,10 @@ static bool lower_ins(em *e, const rch_ins *in, uint32_t bi) {
       add_imm(e, X9, FP, e->slot_off[in->a]);
       st(e, in->res, X9);
       return true;
+    case RCH_OP_ARGAREA:
+      add_imm(e, X9, FP, e->frame);
+      st(e, in->res, X9);
+      return true;
     case RCH_OP_GLOBALADDR:
       if (!(in->a & RCH_SYM_FUNC_BIT) && (e->m->globals[in->a].flags & RCH_GF_TLS)) {
         /* initial-exec: x9 = tpidr_el0 + [x10 = GOT entry of the offset] */

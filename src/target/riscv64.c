@@ -30,6 +30,7 @@ typedef struct em {
   size_t nfix, capfix;
   int32_t scratch_off;
   int32_t frame;
+  bool va_area;
   bool fuse_ok;
   unsigned fuse_op;
   uint32_t fuse_res;
@@ -772,6 +773,10 @@ static bool lower_ins(em *e, const rch_ins *in, uint32_t bi) {
       addi(e, T0, S0, e->slot_off[in->a]);
       st(e, in->res, T0);
       return true;
+    case RCH_OP_ARGAREA:
+      addi(e, T0, S0, e->frame);
+      st(e, in->res, T0);
+      return true;
     case RCH_OP_GLOBALADDR:
       if (!(in->a & RCH_SYM_FUNC_BIT) && (e->m->globals[in->a].flags & RCH_GF_TLS)) {
         pcrel_pair(e, T1, objsym(e, in->a), RELOC_TLSIE_PAGE21, RELOC_TLSIE_LO12, true);
@@ -911,6 +916,7 @@ static void emit_func(em *e, rch_func *f) {
   e->f = f;
   e->nfix = 0;
   e->last_loc = 0;
+  e->va_area = false;
   e->block_off = rch_arena_alloc(&e->m->arena, f->nblocks * sizeof(size_t) + 8, 8);
   e->slot_off = rch_arena_alloc(&e->m->arena, (f->nslots + 1) * sizeof(int32_t), 4);
   e->isconst = rch_arena_alloc(&e->m->arena, f->nvals + 1, 1);
@@ -951,6 +957,13 @@ static void emit_func(em *e, rch_func *f) {
   e->save_off = (int32_t)cur;
   cur += 8 * (int64_t)__builtin_popcount(e->saved_mask);
   cur += 8 * (int64_t)__builtin_popcount(e->fsaved_mask);
+  { /* argarea users get the integer argument registers spilled right below the stack arguments (a contiguous va_list area) */
+    size_t zb, zq;
+    for (zb = 0; zb < f->nblocks && !e->va_area; zb++)
+      for (zq = 0; zq < f->blocks[zb]->nins; zq++) if (f->blocks[zb]->ins[zq].op == RCH_OP_ARGAREA) { e->va_area = true; break; }
+    if (e->va_area) cur = (cur + 15) / 16 * 16 + 64;
+    else e->va_area = false;
+  }
   if (cur > 0x3fffffff) { e->fail = true; return; }
   e->frame = (int32_t)((cur + 15) & ~15);
 
@@ -986,6 +999,10 @@ static void emit_func(em *e, rch_func *f) {
   e->fn_mask[f->index] = e->saved_mask;
   e->fn_fmask[f->index] = e->fsaved_mask;
   e->fn_saveoff[f->index] = e->save_off;
+  if (e->va_area) {
+    unsigned ai;
+    for (ai = 0; ai < 8; ai++) memop(e, true, 0x23, 3, A0 + (int)ai, S0, e->frame - 64 + 8 * (int32_t)ai);
+  }
   if (f->nblocks) {
     const rch_block *eb = f->blocks[0];
     for (k = 0; k < eb->nargs; k++) {
