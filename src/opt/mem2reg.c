@@ -223,18 +223,55 @@ void rch_pass_mem2reg(rch_opt_ctx *ctx, rch_func *f) {
         }
       }
     }
-    /* phi placement per promotable slot */
+    /* pruned phi placement: collect, per slot, the blocks that define it and the
+     * blocks with an upward-exposed use, then restrict phis to blocks where the slot is live-in */
+    uint32_t *seen = rch_host_alloc(h, (ns + 1) * 4, 8), *defd = rch_host_alloc(h, (ns + 1) * 4, 8);
+    uint32_t *dcnt = rch_host_alloc(h, (ns + 2) * 4, 8), *ucnt = rch_host_alloc(h, (ns + 2) * 4, 8);
+    uint32_t *lstamp = rch_host_alloc(h, nb * 4, 8), *dstamp = rch_host_alloc(h, nb * 4, 8), *lwork = rch_host_alloc(h, (nb + 1) * 4, 8);
+    uint32_t *dlist, *ulist, *dpos, *upos, pass;
+    size_t ndef = 0, nuse = 0;
+    memset(lstamp, 0, nb * 4); memset(dstamp, 0, nb * 4);
+    for (pass = 0; pass < 2; pass++) {
+      /* pass 0 counts, pass 1 fills */
+      memset(seen, 0, (ns + 1) * 4); memset(defd, 0, (ns + 1) * 4);
+      if (pass == 1) {
+        dlist = rch_host_alloc(h, (ndef + 1) * 4, 8); ulist = rch_host_alloc(h, (nuse + 1) * 4, 8);
+        dpos = rch_host_alloc(h, (ns + 2) * 4, 8); upos = rch_host_alloc(h, (ns + 2) * 4, 8);
+        memcpy(dpos, dcnt, (ns + 2) * 4); memcpy(upos, ucnt, (ns + 2) * 4);
+      }
+      for (bi = 0; bi < nb; bi++) {
+        if (!rch_cfg_reachable(c.g, (uint32_t)bi)) continue;
+        for (j = 0; j < f->blocks[bi]->nins; j++) {
+          const rch_ins *in = &f->blocks[bi]->ins[j];
+          uint32_t sl;
+          bool isst = in->op == RCH_OP_STORE;
+          if ((in->op != RCH_OP_LOAD && !isst) || in->a >= c.nv0 || (sl = c.slotof[in->a]) == CFG_NONE || !c.ok[sl]) continue;
+          if (!isst && defd[sl] != (uint32_t)bi + 1) { /* load before any store in this block */
+            if (seen[sl] != (uint32_t)bi + 1) { seen[sl] = (uint32_t)bi + 1; if (pass == 0) nuse++, ucnt[sl + 1]++; else ulist[upos[sl]++] = (uint32_t)bi; }
+          }
+          if (isst && defd[sl] != (uint32_t)bi + 1) { defd[sl] = (uint32_t)bi + 1; if (pass == 0) ndef++, dcnt[sl + 1]++; else dlist[dpos[sl]++] = (uint32_t)bi; }
+        }
+      }
+      if (pass == 0) {
+        for (s = 0; s < ns; s++) { dcnt[s + 1] += dcnt[s]; ucnt[s + 1] += ucnt[s]; }
+      }
+    }
+    /* dpos/upos now point at the end of each slot's run; run starts are dcnt[s] / ucnt[s] */
     for (s = 0; s < ns; s++) {
-      uint32_t nw = 0, w2;
+      uint32_t nw = 0, w2, q, ls = 0, nl = 0;
       if (!c.ok[s]) continue;
       cs++;
-      for (bi = 0; bi < nb; bi++) {
-        bool def = false;
-        for (j = 0; j < f->blocks[bi]->nins && !def; j++) {
-          const rch_ins *in = &f->blocks[bi]->ins[j];
-          if (in->op == RCH_OP_STORE && in->a < c.nv0 && c.slotof[in->a] == s) def = true;
+      for (q = dcnt[s]; q < dcnt[s + 1]; q++) { work[nw++] = dlist[q]; stamp[dlist[q]] = cs * 2; dstamp[dlist[q]] = cs; }
+      /* live-in blocks: walk backwards from the exposed uses, stopping at defining blocks */
+      for (q = ucnt[s]; q < ucnt[s + 1]; q++) { uint32_t ub = ulist[q]; if (lstamp[ub] != cs) { lstamp[ub] = cs; lwork[nl++] = ub; } }
+      while (ls < nl) {
+        uint32_t lb = lwork[ls++], pk;
+        for (pk = c.g->pred_off[lb]; pk < c.g->pred_off[lb + 1]; pk++) {
+          uint32_t pb = c.g->pred[pk];
+          if (lstamp[pb] == cs || !rch_cfg_reachable(c.g, pb)) continue;
+          if (dstamp[pb] == cs) continue; /* a defining block kills the slot (a block with an exposed use is already stamped) */
+          lstamp[pb] = cs; lwork[nl++] = pb;
         }
-        if (def && rch_cfg_reachable(c.g, (uint32_t)bi)) { work[nw++] = (uint32_t)bi; stamp[bi] = cs * 2; }
       }
       for (w2 = 0; w2 < nw; w2++) {
         uint32_t x = work[w2];
@@ -242,11 +279,10 @@ void rch_pass_mem2reg(rch_opt_ctx *ctx, rch_func *f) {
           uint32_t y = df[x][k];
           if (hasphi[y] == cs) continue;
           hasphi[y] = cs;
-          {
+          if (lstamp[y] == cs) {
             rch_block *yb = f->blocks[y];
             phi p;
-            uint8_t *nt = rch_arena_alloc(&f->m->arena, yb->nargs + c.ph[y].n + 2, 1);
-            (void)nt;
+            (void)yb;
             p.slot = s;
             p.arg = rch_func_newval(f, c.ty[s]);
             if (c.ph[y].n == c.ph[y].cap) {
@@ -309,6 +345,11 @@ void rch_pass_mem2reg(rch_opt_ctx *ctx, rch_func *f) {
     }
     rch_host_free(h, df, nb * sizeof(uint32_t *), 8);
     rch_host_free(h, dfn, nb * 4, 8); rch_host_free(h, dfc, nb * 4, 8);
+    rch_host_free(h, seen, (ns + 1) * 4, 8); rch_host_free(h, defd, (ns + 1) * 4, 8);
+    rch_host_free(h, dcnt, (ns + 2) * 4, 8); rch_host_free(h, ucnt, (ns + 2) * 4, 8);
+    rch_host_free(h, dlist, (ndef + 1) * 4, 8); rch_host_free(h, ulist, (nuse + 1) * 4, 8);
+    rch_host_free(h, dpos, (ns + 2) * 4, 8); rch_host_free(h, upos, (ns + 2) * 4, 8);
+    rch_host_free(h, lstamp, nb * 4, 8); rch_host_free(h, dstamp, nb * 4, 8); rch_host_free(h, lwork, (nb + 1) * 4, 8);
     rch_host_free(h, stamp, nb * 4, 8); rch_host_free(h, hasphi, nb * 4, 8); rch_host_free(h, work, (nb + 1) * 4, 8);
     rch_host_free(h, c.ph, nb * sizeof(phis), 8);
     rch_host_free(h, c.cur, (ns + 1) * 4, 8); rch_host_free(h, c.undef, (ns + 1) * 4, 8);
