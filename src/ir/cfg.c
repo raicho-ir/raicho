@@ -147,13 +147,14 @@ rch_cfg *rch_cfg_build(rch_func *f) {
 
 void rch_cfg_free(rch_cfg *g) {
   const rch_host_t *h;
-  uint32_t nb;
+  uint32_t nb, npr;
   if (!g) return;
   h = g->host;
   nb = g->nb;
+  npr = g->pred_off[nb];
 #define F(p, n) rch_host_free(h, g->p, ((n) ? (n) : 1) * (size_t)sizeof(uint32_t), 8)
   F(nsucc, nb); F(succ_off, nb + 1); F(succ, g->total_succ); F(npred, nb); F(pred_off, nb + 1);
-  F(pred, g->pred_off[nb]); F(rpo, nb); F(rpo_pos, nb); F(idom, nb); F(dtin, nb); F(dtout, nb);
+  F(pred, npr); F(rpo, nb); F(rpo_pos, nb); F(idom, nb); F(dtin, nb); F(dtout, nb);
 #undef F
   rch_host_free(h, g, sizeof *g, 8);
 }
