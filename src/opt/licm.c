@@ -46,7 +46,7 @@ static void process_loop(rch_func *f, rch_block *header) {
   rch_cfg *g = rch_cfg_build(f);
   uint32_t hi = header->scratch, nb = g->nb, k, i;
   uint8_t *inloop = rch_host_alloc(h, nb + 1, 1);
-  uint32_t *stack = rch_host_alloc(h, nb + 1, 4), sp = 0;
+  uint32_t *stack = rch_host_alloc(h, (nb + 1) * 4, 8), sp = 0;
   size_t bi, j;
   lctx c;
   rch_block *pre = NULL;
