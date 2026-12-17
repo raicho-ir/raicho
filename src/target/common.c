@@ -353,7 +353,7 @@ static void build_intervals(rch_func *f, uint64_t *w, uint32_t *lo, uint32_t *hi
 
 /* Give every value that is not in a register a frame slot; values whose intervals do not overlap share one.
  * slot[v] is the slot index. Returns the number of slots used. */
-uint32_t rch_assign_frame_slots(rch_module *mod, rch_func *f, const int8_t *vreg, const int8_t *fvreg, uint32_t *slot) {
+uint32_t rch_assign_frame_slots(rch_module *mod, rch_func *f, const uint8_t *isconst, const int8_t *vreg, const int8_t *fvreg, uint32_t *slot) {
   size_t nv = f->nvals, i, n = 0, nh = 0;
   uint64_t *w = rch_arena_alloc(&mod->arena, (nv + 1) * 8, 8);
   uint32_t *lo = rch_arena_alloc(&mod->arena, (nv + 1) * 4, 4);
@@ -366,7 +366,7 @@ uint32_t rch_assign_frame_slots(rch_module *mod, rch_func *f, const int8_t *vreg
   uint32_t *freel = rch_arena_alloc(&mod->arena, (nv + 1) * 4, 4), nfree = 0, nslots = 0;
   memset(depth, 0, f->nblocks + 1);
   build_intervals(f, w, lo, hi, depth, bs, be);
-  for (i = 0; i < nv; i++) { slot[i] = 0; if (lo[i] <= hi[i] && vreg[i] < 0 && fvreg[i] < 0) ord[n++] = (uint32_t)i; }
+  for (i = 0; i < nv; i++) { slot[i] = 0; if (lo[i] <= hi[i] && !isconst[i] && vreg[i] < 0 && fvreg[i] < 0) ord[n++] = (uint32_t)i; }
   /* sort by interval start (heap-free shell sort) */
   { size_t gap, x, y; for (gap = n / 2; gap; gap /= 2) for (x = gap; x < n; x++) { uint32_t v = ord[x]; for (y = x; y >= gap && lo[ord[y - gap]] > lo[v]; y -= gap) ord[y] = ord[y - gap]; ord[y] = v; } }
   for (i = 0; i < n; i++) {

@@ -1295,7 +1295,7 @@ static void emit_func(em *e, rch_func *f) {
   e->vbase = 8 * e->nsaved;
   for (k = 0; (int)k < e->nsaved; k++) e->saved_off[k] = -8 * ((int32_t)k + 1);
   e->vslot = rch_arena_alloc(&e->m->arena, (f->nvals + 1) * 4, 4);
-  cur = e->vbase + 8 * (int64_t)rch_assign_frame_slots(e->m, f, e->vreg, e->fvreg, e->vslot);
+  cur = e->vbase + 8 * (int64_t)rch_assign_frame_slots(e->m, f, e->isconst, e->vreg, e->fvreg, e->vslot);
   for (q = 0; q < f->nslots; q++) {
     uint32_t al = f->slots[q].align ? f->slots[q].align : 1;
     if (al > 16) {
