@@ -49,6 +49,7 @@ typedef struct em {
   int fuse_cc;
   uint32_t fuse_res;
   int32_t vbase;
+  uint32_t *vslot;
   finfo *fi;
   int32_t slot_base;
   int32_t *slot_off;
@@ -133,7 +134,7 @@ static void mov_ri(em *e, int r, uint64_t v) {
   }
 }
 
-static int32_t voff(em *e, uint32_t v) { return -(e->vbase + (int32_t)(8 * (v + 1))); }
+static int32_t voff(em *e, uint32_t v) { return -(e->vbase + (int32_t)(8 * (e->vslot[v] + 1))); }
 
 static unsigned tbytes(unsigned t) { return rch_type_bytes(t); }
 
@@ -1293,7 +1294,8 @@ static void emit_func(em *e, rch_func *f) {
   }
   e->vbase = 8 * e->nsaved;
   for (k = 0; (int)k < e->nsaved; k++) e->saved_off[k] = -8 * ((int32_t)k + 1);
-  cur = e->vbase + 8 * (int64_t)f->nvals;
+  e->vslot = rch_arena_alloc(&e->m->arena, (f->nvals + 1) * 4, 4);
+  cur = e->vbase + 8 * (int64_t)rch_assign_frame_slots(e->m, f, e->vreg, e->fvreg, e->vslot);
   for (q = 0; q < f->nslots; q++) {
     uint32_t al = f->slots[q].align ? f->slots[q].align : 1;
     if (al > 16) {

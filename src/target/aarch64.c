@@ -44,6 +44,7 @@ typedef struct em {
   size_t *fn_p1, *fn_p2, *fn_p3;
   int32_t *fn_frame, *fn_saveoff;
   uint32_t *fn_mask;
+  uint32_t *vslot;
   int8_t *vreg;        /* value -> callee-saved x19+k, or -1 */
   int8_t *fvreg;       /* floating-point value -> callee-saved d8+k, or -1 */
   bool apple;          /* Apple arm64 ABI: stack arguments keep their natural size, variadic arguments live on the stack */
@@ -170,7 +171,7 @@ static void st_mem(em *e, int rt, int rn, int64_t off, unsigned nb) {
   }
 }
 
-static int32_t voff(uint32_t v) { return 16 + (int32_t)(8 * v); }
+static int32_t voff(em *e, uint32_t v) { return 16 + (int32_t)(8 * e->vslot[v]); }
 
 static uint64_t cval(em *e, uint32_t v, int ext) {
   uint64_t x = e->ival[v];
@@ -200,7 +201,7 @@ static void ld(em *e, int reg, uint32_t v, int ext) {
     }
     return;
   }
-  ld_mem(e, reg, FP, voff(v), tbytes(e->f->vtype[v]), ext);
+  ld_mem(e, reg, FP, voff(e, v), tbytes(e->f->vtype[v]), ext);
 }
 static void st(em *e, uint32_t v, int reg) {
   if (e->fvreg[v] >= 0) {
@@ -209,18 +210,18 @@ static void st(em *e, uint32_t v, int reg) {
     return;
   }
   if (e->vreg[v] >= 0) mov_rr(e, X19 + e->vreg[v], reg);
-  else st_mem(e, reg, FP, voff(v), tbytes(e->f->vtype[v]));
+  else st_mem(e, reg, FP, voff(e, v), tbytes(e->f->vtype[v]));
 }
 
 static bool isf(unsigned t) { return t == RCH_F32 || t == RCH_F64; }
 static void fmov_ff(em *e, int fd, int fn, bool s32) { if (fd != fn) w32(e, (s32 ? 0x1e204000u : 0x1e604000u) | (unsigned)fn << 5 | (unsigned)fd); }
 static void ldf(em *e, int fr, uint32_t v) {
   if (e->fvreg[v] >= 0) { fmov_ff(e, fr, 8 + e->fvreg[v], e->f->vtype[v] == RCH_F32); return; }
-  if (e->f->vtype[v] == RCH_F32) memop(e, 0xbd400000u, 4, fr, FP, voff(v)); else memop(e, 0xfd400000u, 8, fr, FP, voff(v));
+  if (e->f->vtype[v] == RCH_F32) memop(e, 0xbd400000u, 4, fr, FP, voff(e, v)); else memop(e, 0xfd400000u, 8, fr, FP, voff(e, v));
 }
 static void stf(em *e, uint32_t v, int fr) {
   if (e->fvreg[v] >= 0) { fmov_ff(e, 8 + e->fvreg[v], fr, e->f->vtype[v] == RCH_F32); return; }
-  if (e->f->vtype[v] == RCH_F32) memop(e, 0xbd000000u, 4, fr, FP, voff(v)); else memop(e, 0xfd000000u, 8, fr, FP, voff(v));
+  if (e->f->vtype[v] == RCH_F32) memop(e, 0xbd000000u, 4, fr, FP, voff(e, v)); else memop(e, 0xfd000000u, 8, fr, FP, voff(e, v));
 }
 
 static void trap_inline(em *e, uint32_t code) { mov_ri(e, X0, code); w32(e, 0); }
@@ -263,7 +264,7 @@ static bool vloc_eq(vloc a, vloc b) {
 }
 static vloc vloc_of(em *e, uint32_t v) {
   vloc l;
-  l.isc = e->isconst[v]; l.imm = l.isc ? cval(e, v, 0) : 0; l.off = voff(v);
+  l.isc = e->isconst[v]; l.imm = l.isc ? cval(e, v, 0) : 0; l.off = voff(e, v);
   l.reg = !l.isc && e->vreg[v] >= 0 ? X19 + e->vreg[v] : -1;
   l.freg = e->fvreg[v] >= 0 ? 8 + e->fvreg[v] : -1;
   return l;
@@ -945,7 +946,8 @@ static void emit_func(em *e, rch_func *f) {
   e->saved_mask = rch_assign_callee_saved(e->m, (rch_func *)f, e->isconst, 10, e->vreg, false);
   e->fvreg = rch_arena_alloc(&e->m->arena, f->nvals + 1, 1);
   e->fsaved_mask = rch_assign_callee_saved(e->m, (rch_func *)f, e->isconst, 8, e->fvreg, true);
-  cur = 16 + 8 * (int64_t)f->nvals;
+  e->vslot = rch_arena_alloc(&e->m->arena, (f->nvals + 1) * 4, 4);
+  cur = 16 + 8 * (int64_t)rch_assign_frame_slots(e->m, (rch_func *)f, e->vreg, e->fvreg, e->vslot);
   for (q = 0; q < f->nslots; q++) {
     uint32_t al = f->slots[q].align ? f->slots[q].align : 1;
     if (al > 16) {
@@ -1001,7 +1003,7 @@ static void emit_func(em *e, rch_func *f) {
     const rch_block *eb = f->blocks[0];
     for (k = 0; k < eb->nargs; k++) {
       unsigned t = f->vtype[eb->argv[k]];
-      int32_t off = voff(eb->argv[k]);
+      int32_t off = voff(e, eb->argv[k]);
       int vr = e->vreg[eb->argv[k]] >= 0 ? X19 + e->vreg[eb->argv[k]] : -1;
       if (sg->params[k] & RCH_PARAM_SRET) {
         if (vr >= 0) mov_rr(e, vr, 8); else st_mem(e, 8, FP, off, 8);

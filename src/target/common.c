@@ -275,24 +275,13 @@ static void w_use(void *c, uint32_t *v) {
  * back to the branches that feed block arguments) do not overlap. Callee-saved registers survive
  * calls, so no clobber analysis is needed. floats selects the floating-point values instead of the
  * integer ones (a separate register file). Returns a mask of the register indices used. */
-uint32_t rch_assign_callee_saved(rch_module *mod, rch_func *f, const uint8_t *isconst, unsigned nregs, int8_t *vreg, bool floats) {
+/* live intervals in block order (stretched over loops); weights count touches by loop depth */
+static void build_intervals(rch_func *f, uint64_t *w, uint32_t *lo, uint32_t *hi, uint8_t *depth, uint32_t *bs, uint32_t *be) {
   size_t bi, q, nv = f->nvals;
-  uint64_t *w = rch_arena_alloc(&mod->arena, (nv + 1) * 8, 8);
-  uint32_t *lo = rch_arena_alloc(&mod->arena, (nv + 1) * 4, 4);
-  uint32_t *hi = rch_arena_alloc(&mod->arena, (nv + 1) * 4, 4);
-  uint32_t *bs = rch_arena_alloc(&mod->arena, (f->nblocks + 1) * 4, 4);
-  uint32_t *be = rch_arena_alloc(&mod->arena, (f->nblocks + 1) * 4, 4);
-  uint8_t *depth = rch_arena_alloc(&mod->arena, f->nblocks + 1, 1);
-  uint8_t *done = rch_arena_alloc(&mod->arena, nv + 1, 1);
-  uint32_t *ilo[32], *ihi[32];
-  size_t nass[32] = {0};
-  uint32_t pos = 0, used = 0;
-  wctx c;
+  uint32_t pos = 0;
   unsigned k;
-  memset(vreg, 0xff, nv + 1);
-  if (nregs > 32) nregs = 32;
+  wctx c;
   memset(w, 0, (nv + 1) * 8);
-  memset(done, 0, nv + 1);
   memset(depth, 0, f->nblocks + 1);
   for (q = 0; q < nv; q++) { lo[q] = 0xffffffffu; hi[q] = 0; }
   c.w = w; c.lo = lo; c.hi = hi;
@@ -360,6 +349,80 @@ uint32_t rch_assign_callee_saved(rch_module *mod, rch_func *f, const uint8_t *is
       }
     }
   }
+}
+
+/* Give every value that is not in a register a frame slot; values whose intervals do not overlap share one.
+ * slot[v] is the slot index. Returns the number of slots used. */
+uint32_t rch_assign_frame_slots(rch_module *mod, rch_func *f, const int8_t *vreg, const int8_t *fvreg, uint32_t *slot) {
+  size_t nv = f->nvals, i, n = 0, nh = 0;
+  uint64_t *w = rch_arena_alloc(&mod->arena, (nv + 1) * 8, 8);
+  uint32_t *lo = rch_arena_alloc(&mod->arena, (nv + 1) * 4, 4);
+  uint32_t *hi = rch_arena_alloc(&mod->arena, (nv + 1) * 4, 4);
+  uint32_t *bs = rch_arena_alloc(&mod->arena, (f->nblocks + 1) * 4, 4);
+  uint32_t *be = rch_arena_alloc(&mod->arena, (f->nblocks + 1) * 4, 4);
+  uint8_t *depth = rch_arena_alloc(&mod->arena, f->nblocks + 1, 1);
+  uint32_t *ord = rch_arena_alloc(&mod->arena, (nv + 1) * 4, 4);
+  uint32_t *hend = rch_arena_alloc(&mod->arena, (nv + 1) * 4, 4), *hslot = rch_arena_alloc(&mod->arena, (nv + 1) * 4, 4);
+  uint32_t *freel = rch_arena_alloc(&mod->arena, (nv + 1) * 4, 4), nfree = 0, nslots = 0;
+  memset(depth, 0, f->nblocks + 1);
+  build_intervals(f, w, lo, hi, depth, bs, be);
+  for (i = 0; i < nv; i++) { slot[i] = 0; if (lo[i] <= hi[i] && vreg[i] < 0 && fvreg[i] < 0) ord[n++] = (uint32_t)i; }
+  /* sort by interval start (heap-free shell sort) */
+  { size_t gap, x, y; for (gap = n / 2; gap; gap /= 2) for (x = gap; x < n; x++) { uint32_t v = ord[x]; for (y = x; y >= gap && lo[ord[y - gap]] > lo[v]; y -= gap) ord[y] = ord[y - gap]; ord[y] = v; } }
+  for (i = 0; i < n; i++) {
+    uint32_t v = ord[i], sl;
+    /* retire active intervals that ended before this one starts (min-heap on end) */
+    while (nh && hend[0] < lo[v]) {
+      uint32_t es = hslot[0];
+      freel[nfree++] = es;
+      nh--;
+      if (nh) {
+        size_t k2 = 0;
+        hend[0] = hend[nh]; hslot[0] = hslot[nh];
+        for (;;) {
+          size_t l = 2 * k2 + 1, r = l + 1, m2 = k2;
+          if (l < nh && hend[l] < hend[m2]) m2 = l;
+          if (r < nh && hend[r] < hend[m2]) m2 = r;
+          if (m2 == k2) break;
+          { uint32_t t1 = hend[k2], t2 = hslot[k2]; hend[k2] = hend[m2]; hslot[k2] = hslot[m2]; hend[m2] = t1; hslot[m2] = t2; }
+          k2 = m2;
+        }
+      }
+    }
+    sl = nfree ? freel[--nfree] : nslots++;
+    slot[v] = sl;
+    { /* push (hi[v], sl) */
+      size_t k2 = nh++;
+      hend[k2] = hi[v]; hslot[k2] = sl;
+      while (k2 && hend[(k2 - 1) / 2] > hend[k2]) {
+        size_t pr = (k2 - 1) / 2;
+        uint32_t t1 = hend[k2], t2 = hslot[k2];
+        hend[k2] = hend[pr]; hslot[k2] = hslot[pr]; hend[pr] = t1; hslot[pr] = t2;
+        k2 = pr;
+      }
+    }
+  }
+  return nslots;
+}
+
+uint32_t rch_assign_callee_saved(rch_module *mod, rch_func *f, const uint8_t *isconst, unsigned nregs, int8_t *vreg, bool floats) {
+  size_t nv = f->nvals;
+  uint64_t *w = rch_arena_alloc(&mod->arena, (nv + 1) * 8, 8);
+  uint32_t *lo = rch_arena_alloc(&mod->arena, (nv + 1) * 4, 4);
+  uint32_t *hi = rch_arena_alloc(&mod->arena, (nv + 1) * 4, 4);
+  uint32_t *bs = rch_arena_alloc(&mod->arena, (f->nblocks + 1) * 4, 4);
+  uint32_t *be = rch_arena_alloc(&mod->arena, (f->nblocks + 1) * 4, 4);
+  uint8_t *depth = rch_arena_alloc(&mod->arena, f->nblocks + 1, 1);
+  uint8_t *done = rch_arena_alloc(&mod->arena, nv + 1, 1);
+  uint32_t *ilo[32], *ihi[32];
+  size_t nass[32] = {0};
+  uint32_t used = 0;
+  unsigned k;
+  memset(vreg, 0xff, nv + 1);
+  if (nregs > 32) nregs = 32;
+  memset(done, 0, nv + 1);
+  memset(depth, 0, f->nblocks + 1);
+  build_intervals(f, w, lo, hi, depth, bs, be);
   for (k = 0; k < nregs; k++) {
     ilo[k] = rch_arena_alloc(&mod->arena, (nv + 1) * 4, 4);
     ihi[k] = rch_arena_alloc(&mod->arena, (nv + 1) * 4, 4);

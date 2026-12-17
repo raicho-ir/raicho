@@ -43,6 +43,7 @@ typedef struct em {
   size_t *fn_p1, *fn_p2, *fn_p3;
   int32_t *fn_frame, *fn_saveoff;
   uint32_t *fn_mask;
+  uint32_t *vslot;
   int8_t *vreg;        /* value -> callee-saved register (s1, s2..s11), or -1 */
   int8_t *fvreg;       /* floating-point value -> fs0..fs11, or -1 */
   uint32_t fsaved_mask;
@@ -144,7 +145,7 @@ static void st_mem(em *e, int r, int base, int64_t off, unsigned nb) {
   memop(e, true, 0x23, nb == 1 ? 0 : nb == 2 ? 1 : nb == 4 ? 2 : 3, r, base, off);
 }
 
-static int32_t voff(uint32_t v) { return 16 + (int32_t)(8 * v); }
+static int32_t voff(em *e, uint32_t v) { return 16 + (int32_t)(8 * e->vslot[v]); }
 
 static uint64_t cval(em *e, uint32_t v, int ext) {
   uint64_t x = e->ival[v];
@@ -182,7 +183,7 @@ static void ld(em *e, int reg, uint32_t v, int ext) {
     }
     return;
   }
-  ld_mem(e, reg, S0, voff(v), tbytes(e->f->vtype[v]), ext);
+  ld_mem(e, reg, S0, voff(e, v), tbytes(e->f->vtype[v]), ext);
 }
 static void st(em *e, uint32_t v, int reg) {
   if (e->fvreg[v] >= 0) {
@@ -190,18 +191,18 @@ static void st(em *e, uint32_t v, int reg) {
     return;
   }
   if (e->vreg[v] >= 0) mv(e, sreg(e->vreg[v]), reg);
-  else st_mem(e, reg, S0, voff(v), tbytes(e->f->vtype[v]));
+  else st_mem(e, reg, S0, voff(e, v), tbytes(e->f->vtype[v]));
 }
 
 static bool isf(unsigned t) { return t == RCH_F32 || t == RCH_F64; }
 static void fmv_ff(em *e, int fd, int fs, bool s32) { if (fd != fs) w32(e, rt(0x53, 0, s32 ? 0x10 : 0x11, fd, fs, fs)); } /* fsgnj */
 static void ldf(em *e, int fr, uint32_t v) {
   if (e->fvreg[v] >= 0) { fmv_ff(e, fr, freg_of(e->fvreg[v]), e->f->vtype[v] == RCH_F32); return; }
-  memop(e, false, 0x07, e->f->vtype[v] == RCH_F32 ? 2 : 3, fr, S0, voff(v));
+  memop(e, false, 0x07, e->f->vtype[v] == RCH_F32 ? 2 : 3, fr, S0, voff(e, v));
 }
 static void stf(em *e, uint32_t v, int fr) {
   if (e->fvreg[v] >= 0) { fmv_ff(e, freg_of(e->fvreg[v]), fr, e->f->vtype[v] == RCH_F32); return; }
-  memop(e, true, 0x27, e->f->vtype[v] == RCH_F32 ? 2 : 3, fr, S0, voff(v)); }
+  memop(e, true, 0x27, e->f->vtype[v] == RCH_F32 ? 2 : 3, fr, S0, voff(e, v)); }
 
 /* the psABI keeps 32-bit values sign-extended in registers */
 static void ldarg(em *e, int reg, uint32_t v) { ld(e, reg, v, tbytes(e->f->vtype[v]) == 4 ? EXT_S : EXT_Z); }
@@ -254,7 +255,7 @@ static bool vloc_eq(vloc a, vloc b) {
 }
 static vloc vloc_of(em *e, uint32_t v) {
   vloc l;
-  l.isc = e->isconst[v]; l.imm = l.isc ? cval(e, v, 0) : 0; l.off = voff(v);
+  l.isc = e->isconst[v]; l.imm = l.isc ? cval(e, v, 0) : 0; l.off = voff(e, v);
   l.reg = !l.isc ? vr(e, v) : -1;
   l.freg = e->fvreg[v] >= 0 ? freg_of(e->fvreg[v]) : -1;
   return l;
@@ -595,7 +596,6 @@ static void sw_range(em *e, swctx *s, uint32_t lo, uint32_t hi) {
 
 static bool lower_ins(em *e, const rch_ins *in, uint32_t bi) {
   unsigned t = in->type, bits = rch_type_bits(t);
-  uint32_t k;
   bool fuse = e->fuse_ok;
   unsigned fuse_op = e->fuse_op;
   uint32_t fuse_res = e->fuse_res;
@@ -1012,7 +1012,8 @@ static void emit_func(em *e, rch_func *f) {
   e->saved_mask = rch_assign_callee_saved(e->m, (rch_func *)f, e->isconst, NSAVED, e->vreg, false);
   e->fvreg = rch_arena_alloc(&e->m->arena, f->nvals + 1, 1);
   e->fsaved_mask = rch_assign_callee_saved(e->m, (rch_func *)f, e->isconst, NFSAVED, e->fvreg, true);
-  cur = 16 + 8 * (int64_t)f->nvals;
+  e->vslot = rch_arena_alloc(&e->m->arena, (f->nvals + 1) * 4, 4);
+  cur = 16 + 8 * (int64_t)rch_assign_frame_slots(e->m, (rch_func *)f, e->vreg, e->fvreg, e->vslot);
   for (q = 0; q < f->nslots; q++) {
     uint32_t al = f->slots[q].align ? f->slots[q].align : 1;
     if (al > 16) {
@@ -1080,7 +1081,7 @@ static void emit_func(em *e, rch_func *f) {
     const rch_block *eb = f->blocks[0];
     for (k = 0; k < eb->nargs; k++) {
       unsigned t = f->vtype[eb->argv[k]];
-      int32_t off = voff(eb->argv[k]);
+      int32_t off = voff(e, eb->argv[k]);
       int pr = vr(e, eb->argv[k]);
       if (isf(t)) {
         int fv = e->fvreg[eb->argv[k]];
