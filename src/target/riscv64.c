@@ -554,6 +554,45 @@ static void lower_call(em *e, const rch_ins *in) {
   }
 }
 
+/* switch lowering: sort the cases and emit a balanced binary search; small ranges are linear */
+typedef struct swctx { const rch_ins *in; unsigned t; uint32_t bi; uint32_t *ord; } swctx;
+static void sw_sort(swctx *s, uint32_t n) {
+  uint32_t gap, x, y;
+  for (gap = n / 2; gap; gap /= 2)
+    for (x = gap; x < n; x++) {
+      uint32_t v = s->ord[x];
+      uint64_t kv = s->in->cases[v] & rch_type_mask(s->t);
+      for (y = x; y >= gap && (s->in->cases[s->ord[y - gap]] & rch_type_mask(s->t)) > kv; y -= gap) s->ord[y] = s->ord[y - gap];
+      s->ord[y] = v;
+    }
+}
+
+static void sw_range(em *e, swctx *s, uint32_t lo, uint32_t hi) {
+  const rch_ins *in = s->in;
+  uint32_t i;
+  if (hi - lo > 4) {
+    uint32_t mid = lo + (hi - lo) / 2;
+    size_t p;
+    li(e, T1, in->cases[s->ord[mid]] & rch_type_mask(s->t));
+    p = brA(e, BGEU, T0, T1);
+    sw_range(e, s, lo, mid);
+    hereB(e, p);
+    sw_range(e, s, mid, hi);
+    return;
+  }
+  for (i = lo; i < hi; i++) {
+    size_t p;
+    uint32_t k = s->ord[i];
+    li(e, T1, in->cases[k] & rch_type_mask(s->t));
+    p = brA(e, BNE, T0, T1);
+    edge_moves(e, &in->edges[k + 1]);
+    jmp_block(e, in->edges[k + 1].to->scratch);
+    hereB(e, p);
+  }
+  edge_moves(e, &in->edges[0]);
+  jmp_block(e, in->edges[0].to->scratch);
+}
+
 static bool lower_ins(em *e, const rch_ins *in, uint32_t bi) {
   unsigned t = in->type, bits = rch_type_bits(t);
   uint32_t k;
@@ -869,19 +908,17 @@ static bool lower_ins(em *e, const rch_ins *in, uint32_t bi) {
       if (in->edges[1].to->scratch != bi + 1) jmp_block(e, in->edges[1].to->scratch);
       return true;
     }
-    case RCH_OP_SWITCH:
+    case RCH_OP_SWITCH: {
+      swctx sc;
+      uint32_t nc = in->nedges - 1, q;
       ld(e, T0, in->a, EXT_Z);
-      for (k = 0; k + 1 < in->nedges; k++) {
-        size_t p;
-        li(e, T1, in->cases[k] & rch_type_mask(t));
-        p = brA(e, BNE, T0, T1);
-        edge_moves(e, &in->edges[k + 1]);
-        jmp_block(e, in->edges[k + 1].to->scratch);
-        hereB(e, p);
-      }
-      edge_moves(e, &in->edges[0]);
-      if (in->edges[0].to->scratch != bi + 1) jmp_block(e, in->edges[0].to->scratch);
+      sc.in = in; sc.t = t; sc.bi = bi;
+      sc.ord = rch_arena_alloc(&e->m->arena, (nc + 1) * 4, 4);
+      for (q = 0; q < nc; q++) sc.ord[q] = q;
+      sw_sort(&sc, nc);
+      sw_range(e, &sc, 0, nc);
       return true;
+    }
     case RCH_OP_RET:
       if (in->a != RCH_NOVAL) {
         if (isf(e->f->vtype[in->a])) ldf(e, 10, in->a); else ldarg(e, A0, in->a);
