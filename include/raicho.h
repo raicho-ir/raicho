@@ -64,7 +64,7 @@ typedef enum rch_dll { RCH_DLL_NONE = 0, RCH_DLL_IMPORT = 1, RCH_DLL_EXPORT = 2 
 
 #define RCH_GF_CONST 0x1u
 #define RCH_GF_TLS 0x2u
-#define RCH_GF_WEAKREF 0x100u
+#define RCH_GF_WEAKREF 0x40u
 
 typedef enum rch_tls_model {
   RCH_TLS_GENERAL_DYNAMIC = 0,
