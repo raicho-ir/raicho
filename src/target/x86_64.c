@@ -1296,6 +1296,7 @@ static void emit_func(em *e, rch_func *f) {
   for (k = 0; (int)k < e->nsaved; k++) e->saved_off[k] = -8 * ((int32_t)k + 1);
   e->vslot = rch_arena_alloc(&e->m->arena, (f->nvals + 1) * 4, 4);
   cur = e->vbase + 8 * (int64_t)rch_assign_frame_slots(e->m, f, e->isconst, e->vreg, e->fvreg, e->vslot);
+  if (getenv("RCH_DBG")) fprintf(stderr, "func %u nvals %u vslots %lld maxn %u slots %u\n", (unsigned)f->index, (unsigned)f->nvals, (long long)((cur - e->vbase) / 8), (unsigned)maxn, (unsigned)f->nslots);
   { uint8_t *suse = rch_slots_in_use(e->m, f);
   for (q = 0; q < f->nslots; q++) {
     uint32_t al;

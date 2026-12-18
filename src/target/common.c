@@ -2,6 +2,7 @@
  * its symbols and relocations, and the DWARF line/info sections. */
 #include <stdio.h>
 #include "target.h"
+#include "../cfg.h"
 
 bool rch_is_local_sym(const rch_module *m, uint32_t s) {
   if (s & RCH_SYM_FUNC_BIT) {
@@ -292,8 +293,9 @@ uint8_t *rch_slots_in_use(rch_module *m, const rch_func *f) {
 /* live intervals in block order (stretched over loops); weights count touches by loop depth */
 static void build_intervals(rch_func *f, uint64_t *w, uint32_t *lo, uint32_t *hi, uint8_t *depth, uint32_t *bs, uint32_t *be) {
   size_t bi, q, nv = f->nvals;
-  uint32_t pos = 0;
+  uint32_t pos = 0, nloops, nstamp = 0, *loopL, *loopH, *stackb, *mark;
   unsigned k;
+  rch_cfg *g;
   wctx c;
   memset(w, 0, (nv + 1) * 8);
   memset(depth, 0, f->nblocks + 1);
@@ -304,12 +306,45 @@ static void build_intervals(rch_func *f, uint64_t *w, uint32_t *lo, uint32_t *hi
     bs[bi] = pos++;
     pos += (uint32_t)b->nins;
     be[bi] = pos++;
+  }
+  /* natural loops: a back edge goes to a block that dominates its source. The loop body is found by walking
+   * the predecessors back to the header; the loop's extent is the hull of its blocks in layout order. */
+  g = rch_cfg_build(f);
+  nloops = 0;
+  loopL = rch_arena_alloc(&f->m->arena, (f->nblocks + 1) * 4, 4);
+  loopH = rch_arena_alloc(&f->m->arena, (f->nblocks + 1) * 4, 4);
+  stackb = rch_arena_alloc(&f->m->arena, (f->nblocks + 1) * 4, 4);
+  mark = rch_arena_alloc(&f->m->arena, (f->nblocks + 1) * 4, 4);
+  memset(mark, 0, (f->nblocks + 1) * 4);
+  for (bi = 0; bi < f->nblocks; bi++) {
+    const rch_block *b = f->blocks[bi];
+    if (!rch_cfg_reachable(g, (uint32_t)bi)) continue;
     for (q = 0; q < b->nins; q++)
       for (k = 0; k < b->ins[q].nedges; k++) {
-        size_t t = b->ins[q].edges[k].to->scratch, z;
-        if (t <= bi) for (z = t; z <= bi; z++) if (depth[z] < 4) depth[z]++;
+        uint32_t t = b->ins[q].edges[k].to->scratch, sp = 0, m, pk, L, H;
+        if (!rch_cfg_dominates(g, t, (uint32_t)bi)) continue;
+        nstamp++;
+        L = bs[t]; H = be[t];
+        mark[t] = nstamp;
+        if ((uint32_t)bi != t) { mark[bi] = nstamp; stackb[sp++] = (uint32_t)bi; }
+        while (sp) {
+          m = stackb[--sp];
+          if (bs[m] < L) L = bs[m];
+          if (be[m] > H) H = be[m];
+          if (depth[m] < 4) depth[m]++;
+          for (pk = g->pred_off[m]; pk < g->pred_off[m + 1]; pk++) {
+            uint32_t pb = g->pred[pk];
+            if (mark[pb] == nstamp || !rch_cfg_reachable(g, pb)) continue;
+            mark[pb] = nstamp;
+            stackb[sp++] = pb;
+          }
+        }
+        if (depth[t] < 4) depth[t]++;
+        loopL[nloops] = L; loopH[nloops] = H; nloops++;
+        if (nloops >= f->nblocks) nloops = (uint32_t)f->nblocks - 1; /* cannot happen for reducible code; stay in bounds */
       }
   }
+  rch_cfg_free(g);
   for (bi = 0; bi < f->nblocks; bi++) {
     rch_block *b = f->blocks[bi];
     c.wt = (uint64_t)1 << (3 * depth[bi]);
@@ -344,22 +379,15 @@ static void build_intervals(rch_func *f, uint64_t *w, uint32_t *lo, uint32_t *hi
     int changed = 1;
     while (changed) {
       changed = 0;
-      for (bi = 0; bi < f->nblocks; bi++) {
-        const rch_block *b = f->blocks[bi];
-        for (q = 0; q < b->nins; q++)
-          for (k = 0; k < b->ins[q].nedges; k++) {
-            size_t t = b->ins[q].edges[k].to->scratch;
-            uint32_t L, H, v;
-            if (t > bi) continue;
-            L = bs[t]; H = be[bi];
-            for (v = 0; v < nv; v++) {
-              if (lo[v] > hi[v]) continue;
-              if (lo[v] <= H && hi[v] >= L && (lo[v] < L || hi[v] > H)) {
-                if (lo[v] > L) { lo[v] = L; changed = 1; }
-                if (hi[v] < H) { hi[v] = H; changed = 1; }
-              }
-            }
+      for (k = 0; k < nloops; k++) {
+        uint32_t L = loopL[k], H = loopH[k], v;
+        for (v = 0; v < nv; v++) {
+          if (lo[v] > hi[v]) continue;
+          if (lo[v] <= H && hi[v] >= L && (lo[v] < L || hi[v] > H)) {
+            if (lo[v] > L) { lo[v] = L; changed = 1; }
+            if (hi[v] < H) { hi[v] = H; changed = 1; }
           }
+        }
       }
     }
   }
