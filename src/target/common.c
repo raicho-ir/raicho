@@ -33,7 +33,7 @@ rch_status rch_emit_globals(rch_module *m, rch_obj *o, int os, int32_t *fsym, in
     uint64_t off, al = g->align ? g->align : 1;
     int32_t sec;
     if (g->link == RCH_LINK_EXTERN_DECL) {
-      gsym[i] = rch_obj_add_symbol(o, g->name, -1, 0, 0, BIND_GLOBAL, (g->flags & RCH_GF_TLS) ? SYM_TLS : SYM_DATA, g->vis);
+      gsym[i] = rch_obj_add_symbol(o, g->name, -1, 0, 0, (g->flags & RCH_GF_WEAKREF) ? BIND_WEAK : BIND_GLOBAL, (g->flags & RCH_GF_TLS) ? SYM_TLS : SYM_DATA, g->vis);
       continue;
     }
     if (g->flags & RCH_GF_TLS) {
@@ -88,7 +88,7 @@ rch_status rch_emit_globals(rch_module *m, rch_obj *o, int os, int32_t *fsym, in
   for (i = 0; i < m->nfuncs; i++) {
     rch_func *f = m->funcs[i];
     bool def = f->nblocks && f->link != RCH_LINK_EXTERN_DECL;
-    fsym[i] = rch_obj_add_symbol(o, f->name, -1, 0, 0, def ? bind_of(f->link) : BIND_GLOBAL, SYM_FUNC, f->vis);
+    fsym[i] = rch_obj_add_symbol(o, f->name, -1, 0, 0, def ? bind_of(f->link) : (f->fflags & RCH_FN_WEAKREF) ? BIND_WEAK : BIND_GLOBAL, SYM_FUNC, f->vis);
   }
   /* global relocations (need all symbols) */
   for (i = 0; i < m->nglobals; i++) {
