@@ -263,6 +263,12 @@ void rch_emit_dwarf(rch_module *m, rch_obj *o, int os, int32_t text_sec, const i
 
 /* ------------------------------------------------- register assignment */
 
+typedef struct ucol { uint32_t *cnt, *upos2, *ub, blk; int pass; size_t *tot; } ucol;
+static void use_collect(void *p, uint32_t *v) {
+  ucol *u = p;
+  if (!u->pass) { u->cnt[*v + 1]++; (*u->tot)++; }
+  else u->ub[u->upos2[*v]++] = u->blk;
+}
 typedef struct wctx { uint64_t *w; uint64_t wt; uint32_t *lo, *hi; uint32_t pos; } wctx;
 static void w_use(void *c, uint32_t *v) {
   wctx *x = c;
@@ -293,7 +299,7 @@ uint8_t *rch_slots_in_use(rch_module *m, const rch_func *f) {
 /* live intervals in block order (stretched over loops); weights count touches by loop depth */
 static void build_intervals(rch_func *f, uint64_t *w, uint32_t *lo, uint32_t *hi, uint8_t *depth, uint32_t *bs, uint32_t *be) {
   size_t bi, q, nv = f->nvals;
-  uint32_t pos = 0, nloops, nstamp = 0, *loopL, *loopH, *stackb, *mark;
+  uint32_t pos = 0, nstamp = 0, *stackb, *mark;
   unsigned k;
   rch_cfg *g;
   wctx c;
@@ -310,9 +316,6 @@ static void build_intervals(rch_func *f, uint64_t *w, uint32_t *lo, uint32_t *hi
   /* natural loops: a back edge goes to a block that dominates its source. The loop body is found by walking
    * the predecessors back to the header; the loop's extent is the hull of its blocks in layout order. */
   g = rch_cfg_build(f);
-  nloops = 0;
-  loopL = rch_arena_alloc(&f->m->arena, (f->nblocks + 1) * 4, 4);
-  loopH = rch_arena_alloc(&f->m->arena, (f->nblocks + 1) * 4, 4);
   stackb = rch_arena_alloc(&f->m->arena, (f->nblocks + 1) * 4, 4);
   mark = rch_arena_alloc(&f->m->arena, (f->nblocks + 1) * 4, 4);
   memset(mark, 0, (f->nblocks + 1) * 4);
@@ -340,8 +343,7 @@ static void build_intervals(rch_func *f, uint64_t *w, uint32_t *lo, uint32_t *hi
           }
         }
         if (depth[t] < 4) depth[t]++;
-        loopL[nloops] = L; loopH[nloops] = H; nloops++;
-        if (nloops >= f->nblocks) nloops = (uint32_t)f->nblocks - 1; /* cannot happen for reducible code; stay in bounds */
+        (void)L; (void)H;
       }
   }
   rch_cfg_free(g);
@@ -374,22 +376,65 @@ static void build_intervals(rch_func *f, uint64_t *w, uint32_t *lo, uint32_t *hi
       }
     }
   }
-  /* a value touching a loop body lives through all of it */
+  /* liveness: a value lives in every block on a path from its definition to a use, whatever the layout order,
+   * so walk the predecessors back from each use block to the defining block and cover those blocks */
   {
-    int changed = 1;
-    while (changed) {
-      changed = 0;
-      for (k = 0; k < nloops; k++) {
-        uint32_t L = loopL[k], H = loopH[k], v;
-        for (v = 0; v < nv; v++) {
-          if (lo[v] > hi[v]) continue;
-          if (lo[v] <= H && hi[v] >= L && (lo[v] < L || hi[v] > H)) {
-            if (lo[v] > L) { lo[v] = L; changed = 1; }
-            if (hi[v] < H) { hi[v] = H; changed = 1; }
+    uint32_t *defb = rch_arena_alloc(&f->m->arena, (nv + 1) * 4, 4), *cnt = rch_arena_alloc(&f->m->arena, (nv + 2) * 4, 4), *ub = NULL, *upos2 = NULL;
+    uint32_t *wst = mark, vi;
+    memset(mark, 0, (f->nblocks + 1) * 4);
+    size_t tot = 0, nb2 = f->nblocks;
+    g = rch_cfg_build(f);
+    memset(cnt, 0, (nv + 2) * 4);
+    for (q = 0; q < nv; q++) defb[q] = 0xffffffffu;
+    for (bi = 0; bi < nb2; bi++) {
+      rch_block *b = f->blocks[bi];
+      size_t z;
+      for (z = 0; z < b->nargs; z++) defb[b->argv[z]] = (uint32_t)bi;
+      for (z = 0; z < b->nins; z++) if (b->ins[z].res != RCH_NOVAL) defb[b->ins[z].res] = (uint32_t)bi;
+    }
+    for (int pass2 = 0; pass2 < 2; pass2++) {
+      if (pass2) {
+        for (vi = 0; vi < nv; vi++) cnt[vi + 1] += cnt[vi];
+        ub = rch_arena_alloc(&f->m->arena, (tot + 1) * 4, 4);
+        upos2 = rch_arena_alloc(&f->m->arena, (nv + 2) * 4, 4);
+        memcpy(upos2, cnt, (nv + 1) * 4);
+      }
+      for (bi = 0; bi < nb2; bi++) {
+        rch_block *b = f->blocks[bi];
+        size_t z;
+        for (z = 0; z < b->nins; z++) {
+          ucol uc;
+          uc.cnt = cnt; uc.upos2 = pass2 ? upos2 : NULL; uc.ub = pass2 ? ub : NULL; uc.blk = (uint32_t)bi; uc.pass = pass2; uc.tot = &tot;
+          rch_ins_foreach_use(&b->ins[z], use_collect, &uc);
+        }
+      }
+      if (!pass2) { (void)0; }
+    }
+    for (vi = 0; vi < nv; vi++) {
+      uint32_t d = defb[vi], u, sp;
+      if (lo[vi] > hi[vi] || d == 0xffffffffu) continue;
+      for (u = cnt[vi]; u < cnt[vi + 1]; u++) {
+        uint32_t ubk = ub[u];
+        if (ubk == d || wst[ubk] == vi + 1) continue;
+        wst[ubk] = vi + 1;
+        sp = 0;
+        stackb[sp++] = ubk;
+        while (sp) {
+          uint32_t m = stackb[--sp], pk;
+          if (bs[m] < lo[vi]) lo[vi] = bs[m];
+          if (be[m] > hi[vi]) hi[vi] = be[m];
+          for (pk = g->pred_off[m]; pk < g->pred_off[m + 1]; pk++) {
+            uint32_t pb = g->pred[pk];
+            if (!rch_cfg_reachable(g, pb)) continue;
+            if (pb == d) { if (be[d] > hi[vi]) hi[vi] = be[d]; continue; }
+            if (wst[pb] == vi + 1) continue;
+            wst[pb] = vi + 1;
+            stackb[sp++] = pb;
           }
         }
       }
     }
+    rch_cfg_free(g);
   }
 }
 
