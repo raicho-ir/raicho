@@ -947,8 +947,11 @@ static void emit_func(em *e, rch_func *f) {
   e->fsaved_mask = rch_assign_callee_saved(e->m, (rch_func *)f, e->isconst, 8, e->fvreg, true);
   e->vslot = rch_arena_alloc(&e->m->arena, (f->nvals + 1) * 4, 4);
   cur = 16 + 8 * (int64_t)rch_assign_frame_slots(e->m, (rch_func *)f, e->isconst, e->vreg, e->fvreg, e->vslot);
+  { uint8_t *suse = rch_slots_in_use(e->m, f);
   for (q = 0; q < f->nslots; q++) {
-    uint32_t al = f->slots[q].align ? f->slots[q].align : 1;
+    uint32_t al;
+    if (!suse[q]) { e->slot_off[q] = 0; continue; }
+    al = f->slots[q].align ? f->slots[q].align : 1;
     if (al > 16) {
       rch_diag_add(e->dl, "E0003", RCH_SEV_ERROR, (int32_t)f->index, -1, -1, "stack slot alignment above 16 is not supported");
       e->fail = true;
@@ -957,6 +960,7 @@ static void emit_func(em *e, rch_func *f) {
     cur = (cur + al - 1) / al * al;
     e->slot_off[q] = (int32_t)cur;
     cur += (int64_t)f->slots[q].size;
+  }
   }
   cur = (cur + 7) / 8 * 8;
   e->scratch_off = (int32_t)cur;

@@ -275,6 +275,20 @@ static void w_use(void *c, uint32_t *v) {
  * back to the branches that feed block arguments) do not overlap. Callee-saved registers survive
  * calls, so no clobber analysis is needed. floats selects the floating-point values instead of the
  * integer ones (a separate register file). Returns a mask of the register indices used. */
+
+/* frame slots that no slotaddr refers to (promoted to registers by mem2reg) take no space */
+uint8_t *rch_slots_in_use(rch_module *m, const rch_func *f) {
+  uint8_t *u = rch_arena_alloc(&m->arena, f->nslots + 1, 1);
+  size_t bi, q;
+  memset(u, 0, f->nslots + 1);
+  for (bi = 0; bi < f->nblocks; bi++)
+    for (q = 0; q < f->blocks[bi]->nins; q++) {
+      const rch_ins *in = &f->blocks[bi]->ins[q];
+      if (in->op == RCH_OP_SLOTADDR && in->a < f->nslots) u[in->a] = 1;
+    }
+  return u;
+}
+
 /* live intervals in block order (stretched over loops); weights count touches by loop depth */
 static void build_intervals(rch_func *f, uint64_t *w, uint32_t *lo, uint32_t *hi, uint8_t *depth, uint32_t *bs, uint32_t *be) {
   size_t bi, q, nv = f->nvals;
