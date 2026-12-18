@@ -19,6 +19,12 @@ static bool pure_hoistable(const rch_ins *in) {
   return oi->cls != CL_CALL && oi->cls != CL_CALLI;
 }
 
+/* the backend keeps values in memory, so a hoisted value costs a reload at every use and stays live across the whole
+ * loop: only operations that are clearly dearer than that are worth moving */
+static bool worth_hoisting(const rch_ins *in) {
+  return in->op == RCH_OP_MUL || in->op == RCH_OP_LOAD || (in->op >= 0x0200 && in->op < 0x0300);
+}
+
 typedef struct inv_ctx { lctx *c; bool ok; } inv_ctx;
 static void inv_fn(void *p, uint32_t *v) {
   inv_ctx *ic = p;
@@ -123,7 +129,7 @@ static void process_loop(rch_func *f, rch_block *header) {
   }
   {
     bool moved_any = true;
-    uint32_t guard = 0;
+    uint32_t guard = 0, nhoist = 0;
     uint32_t pre_idx = (uint32_t)f->nblocks; /* unknown: locate below */
     for (bi = 0; bi < f->nblocks; bi++) if (f->blocks[bi] == pre) pre_idx = (uint32_t)bi;
     while (moved_any && guard++ < 8) {
@@ -137,7 +143,7 @@ static void process_loop(rch_func *f, rch_block *header) {
         for (j = 0; j < b->nins; j++) {
           rch_ins *in = &b->ins[j];
           bool hoist = false;
-          if (pure_hoistable(in) || load_hoistable(&c, in)) {
+          if (nhoist < 24 && worth_hoisting(in) && (pure_hoistable(in) || load_hoistable(&c, in))) {
             inv_ctx ic;
             ic.c = &c; ic.ok = true;
             rch_ins_foreach_use(in, inv_fn, &ic);
@@ -147,6 +153,7 @@ static void process_loop(rch_func *f, rch_block *header) {
             rch_ins copy = *in;
             rch_block_insert(pre, pre->nins - 1, &copy);
             c.hoisted[copy.res] = 1;
+            nhoist++;
             c.defblk[copy.res] = pre_idx;
             moved_any = true;
             continue; /* dropped from the loop block */

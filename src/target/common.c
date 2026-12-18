@@ -307,12 +307,25 @@ static void build_intervals(rch_func *f, uint64_t *w, uint32_t *lo, uint32_t *hi
   memset(depth, 0, f->nblocks + 1);
   for (q = 0; q < nv; q++) { lo[q] = 0xffffffffu; hi[q] = 0; }
   c.w = w; c.lo = lo; c.hi = hi;
-  for (bi = 0; bi < f->nblocks; bi++) {
-    const rch_block *b = f->blocks[bi];
-    bs[bi] = pos++;
-    pos += (uint32_t)b->nins;
-    be[bi] = pos++;
+  /* positions follow reverse post-order (control-flow order), not the layout order, so that the
+   * interval hull of a value stays short even when blocks are laid out far from their neighbours */
+  g = rch_cfg_build(f);
+  {
+    uint32_t oi;
+    for (oi = 0; oi < g->nrpo; oi++) {
+      bi = g->rpo[oi];
+      bs[bi] = pos++;
+      pos += (uint32_t)f->blocks[bi]->nins;
+      be[bi] = pos++;
+    }
+    for (bi = 0; bi < f->nblocks; bi++) {
+      if (rch_cfg_reachable(g, (uint32_t)bi)) continue;
+      bs[bi] = pos++;
+      pos += (uint32_t)f->blocks[bi]->nins;
+      be[bi] = pos++;
+    }
   }
+  rch_cfg_free(g);
   /* natural loops: a back edge goes to a block that dominates its source. The loop body is found by walking
    * the predecessors back to the header; the loop's extent is the hull of its blocks in layout order. */
   g = rch_cfg_build(f);
@@ -453,6 +466,10 @@ uint32_t rch_assign_frame_slots(rch_module *mod, rch_func *f, const uint8_t *isc
   uint32_t *freel = rch_arena_alloc(&mod->arena, (nv + 1) * 4, 4), nfree = 0, nslots = 0;
   memset(depth, 0, f->nblocks + 1);
   build_intervals(f, w, lo, hi, depth, bs, be);
+  if (getenv("RCH_DBG2") && nv > 50000) { static size_t hist[0x1000]; size_t bb, z, big = 0; memset(hist, 0, sizeof hist); for (bb = 0; bb < f->nblocks; bb++) for (z = 0; z < f->blocks[bb]->nins; z++) { const rch_ins *in = &f->blocks[bb]->ins[z]; if (in->res != RCH_NOVAL && lo[in->res] <= hi[in->res] && hi[in->res] - lo[in->res] > 2000 && !isconst[in->res]) { hist[in->op & 0xfff]++; big++; } } fprintf(stderr, "long-lived %zu\n", big); for (z = 0; z < 0x1000; z++) if (hist[z] > 500) fprintf(stderr, "op %zx: %zu\n", z, hist[z]); }
+  if (getenv("RCH_DBG2") && nv > 50000) { unsigned long long sum = 0; size_t mx = 0, cn = 0, z; for (z = 0; z < nv; z++) if (lo[z] <= hi[z] && !isconst[z] && vreg[z] < 0 && fvreg[z] < 0) { sum += hi[z] - lo[z] + 1; cn++; if (hi[z] - lo[z] > mx) mx = hi[z] - lo[z]; } fprintf(stderr, "cand %zu sumlen %llu maxlen %zu maxpos %u\n", cn, sum, mx, be[f->nblocks - 1]); }
+  if (getenv("RCH_DBG2") && nv > 50000) { size_t bb, z, big_arg = 0, nargs_tot = 0, big_res = 0, nres = 0; for (bb = 0; bb < f->nblocks; bb++) { const rch_block *bk = f->blocks[bb]; for (z = 0; z < bk->nargs; z++) { uint32_t a = bk->argv[z]; nargs_tot++; if (lo[a] <= hi[a] && hi[a] - lo[a] > 1000) big_arg++; } for (z = 0; z < bk->nins; z++) { uint32_t r = bk->ins[z].res; if (r == RCH_NOVAL) continue; nres++; if (lo[r] <= hi[r] && hi[r] - lo[r] > 1000 && !isconst[r]) big_res++; } } fprintf(stderr, "args %zu (long %zu) results %zu (long %zu)\n", nargs_tot, big_arg, nres, big_res); }
+  if (getenv("RCH_DBG2") && nv > 50000) { size_t bb, z, shown = 0; for (bb = 0; bb < f->nblocks && shown < 12; bb++) { const rch_block *bk = f->blocks[bb]; size_t lg = 0; for (z = 0; z < bk->nargs; z++) { uint32_t a = bk->argv[z]; if (hi[a] - lo[a] > 1000) lg++; } if (lg > 200) { fprintf(stderr, "block %zu nargs %u long %zu span %u..%u\n", bb, (unsigned)bk->nargs, lg, lo[bk->argv[0]], hi[bk->argv[0]]); shown++; } } }
   for (i = 0; i < nv; i++) { slot[i] = 0; if (lo[i] <= hi[i] && !isconst[i] && vreg[i] < 0 && fvreg[i] < 0) ord[n++] = (uint32_t)i; }
   /* sort by interval start (heap-free shell sort) */
   { size_t gap, x, y; for (gap = n / 2; gap; gap /= 2) for (x = gap; x < n; x++) { uint32_t v = ord[x]; for (y = x; y >= gap && lo[ord[y - gap]] > lo[v]; y -= gap) ord[y] = ord[y - gap]; ord[y] = v; } }

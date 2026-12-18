@@ -178,6 +178,32 @@ void rch_pass_mem2reg(rch_opt_ctx *ctx, rch_func *f) {
   }
   for (s = 0; s < ns; s++)
     if (c.ok[s] && (c.ty[s] == 0 || rch_type_bytes(c.ty[s]) > f->slots[s].size)) c.ok[s] = 0; /* unused or oversized access */
+  /* Values that cross blocks are threaded through block arguments, so the cost of a promoted slot grows with the
+   * number of blocks. In very large functions only the most accessed slots are promoted. */
+  {
+    size_t nok = 0, limit;
+    for (s = 0; s < ns; s++) if (c.ok[s]) nok++;
+    limit = 150000 / (nb ? nb : 1);
+    if (limit < 6) limit = 6;
+    if (nok > limit) {
+      uint32_t *acc = rch_host_alloc(h, (ns + 1) * 4, 8);
+      memset(acc, 0, (ns + 1) * 4);
+      for (bi = 0; bi < nb; bi++)
+        for (j = 0; j < f->blocks[bi]->nins; j++) {
+          const rch_ins *in = &f->blocks[bi]->ins[j];
+          if ((in->op == RCH_OP_LOAD || in->op == RCH_OP_STORE) && in->a < c.nv0 && c.slotof[in->a] != CFG_NONE) acc[c.slotof[in->a]]++;
+        }
+      {
+        uint32_t *ordv = rch_host_alloc(h, (ns + 1) * 4, 8), nn = 0, gap, x, y;
+        for (s = 0; s < ns; s++) if (c.ok[s]) ordv[nn++] = s;
+        for (gap = nn / 2; gap; gap /= 2) /* most accessed first */
+          for (x = gap; x < nn; x++) { uint32_t v = ordv[x]; for (y = x; y >= gap && acc[ordv[y - gap]] < acc[v]; y -= gap) ordv[y] = ordv[y - gap]; ordv[y] = v; }
+        for (x = (uint32_t)limit; x < nn; x++) c.ok[ordv[x]] = 0;
+        rch_host_free(h, ordv, (ns + 1) * 4, 8);
+      }
+      rch_host_free(h, acc, (ns + 1) * 4, 8);
+    }
+  }
   for (s = 0; s < ns; s++) if (c.ok[s]) any = true;
   if (!any) goto out;
 
@@ -228,7 +254,7 @@ void rch_pass_mem2reg(rch_opt_ctx *ctx, rch_func *f) {
     uint32_t *seen = rch_host_alloc(h, (ns + 1) * 4, 8), *defd = rch_host_alloc(h, (ns + 1) * 4, 8);
     uint32_t *dcnt = rch_host_alloc(h, (ns + 2) * 4, 8), *ucnt = rch_host_alloc(h, (ns + 2) * 4, 8);
     uint32_t *lstamp = rch_host_alloc(h, nb * 4, 8), *dstamp = rch_host_alloc(h, nb * 4, 8), *lwork = rch_host_alloc(h, (nb + 1) * 4, 8);
-    uint32_t *dlist, *ulist, *dpos, *upos, pass;
+    uint32_t *dlist = NULL, *ulist = NULL, *dpos = NULL, *upos = NULL, pass;
     size_t ndef = 0, nuse = 0;
     memset(lstamp, 0, nb * 4); memset(dstamp, 0, nb * 4);
     for (pass = 0; pass < 2; pass++) {
@@ -298,6 +324,29 @@ void rch_pass_mem2reg(rch_opt_ctx *ctx, rch_func *f) {
           if (stamp[y] != cs * 2) { stamp[y] = cs * 2; work[nw++] = y; }
         }
       }
+    }
+    /* A function with very many joins would give every promoted variable a block argument at each of them, and
+     * the backend then copies all of them on every edge. Past a budget, the variables that need the most phis
+     * stay in memory instead. */
+    {
+      size_t total = 0, budget = nb + 200;
+      uint32_t *cntp = rch_host_alloc(h, (ns + 1) * 4, 8);
+      memset(cntp, 0, (ns + 1) * 4);
+      for (i2 = 0; i2 < nb; i2++) for (k = 0; k < c.ph[i2].n; k++) { cntp[c.ph[i2].v[k].slot]++; total++; }
+      while (total > budget) {
+        uint32_t best = 0, bc = 0;
+        for (s = 0; s < ns; s++) if (c.ok[s] && cntp[s] > bc) { bc = cntp[s]; best = s; }
+        if (!bc) break;
+        c.ok[best] = 0;
+        total -= cntp[best];
+        cntp[best] = 0;
+      }
+      for (i2 = 0; i2 < nb; i2++) {
+        uint32_t w3 = 0;
+        for (k = 0; k < c.ph[i2].n; k++) if (c.ok[c.ph[i2].v[k].slot]) c.ph[i2].v[w3++] = c.ph[i2].v[k];
+        c.ph[i2].n = w3;
+      }
+      rch_host_free(h, cntp, (ns + 1) * 4, 8);
     }
     /* install the new block arguments */
     for (i2 = 0; i2 < nb; i2++)
