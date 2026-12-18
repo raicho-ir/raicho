@@ -261,6 +261,7 @@ void rch_pass_critedge(rch_opt_ctx *ctx, rch_func *f) {
   size_t nb, bi;
   uint32_t e, k;
   if (!f->nblocks) return;
+  if (f->nblocks > 256) return; /* the backends place edge moves themselves; splitting every edge of a huge function only multiplies blocks and arguments */
   g = rch_cfg_build(f);
   nb = f->nblocks;
   for (bi = 0; bi < nb; bi++) {
@@ -272,7 +273,7 @@ void rch_pass_critedge(rch_opt_ctx *ctx, rch_func *f) {
       rch_edge *ed = &t->edges[e];
       rch_block *d = ed->to, *x;
       rch_ins br;
-      if (!d || d->func != f || g->npred[d->scratch] < 2) continue;
+      if (!d || d->func != f || g->npred[d->scratch] < 2 || !d->nargs) continue;
       x = rch_block_create(f, d->nargs, d->argty);
       x->label = rch_arena_printf(&f->m->arena, "crit%u", x->id);
       memset(&br, 0, sizeof br);

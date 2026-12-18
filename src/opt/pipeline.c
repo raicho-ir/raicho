@@ -1,5 +1,7 @@
 /* pipeline.c - pass pipeline presets and driver (spec section 12) */
 #include "opt.h"
+#include <stdio.h>
+#include <stdlib.h>
 
 typedef struct passdef {
   const char *id;
@@ -81,6 +83,10 @@ rch_status rch_v1_optimize(rch_module *m, const rch_pipeline *p, rch_diag_list *
     else
       for (fi = 0; fi < m->nfuncs; fi++)
         if (m->funcs[fi]->nblocks) { ctx.fuel = p->fuel; pd->fn(&ctx, m->funcs[fi]); }
+    if (getenv("RCH_DBG3")) {
+      size_t zf, zb, na = 0, nvv = 0, nbk = 0;
+      for (zf = 0; zf < m->nfuncs; zf++) if (m->funcs[zf]->nblocks && m->funcs[zf]->nvals > 20000) { rch_func *ff = m->funcs[zf]; nvv = ff->nvals; nbk = ff->nblocks; na = 0; for (zb = 0; zb < ff->nblocks; zb++) na += ff->blocks[zb]->nargs; fprintf(stderr, "after %s: func %zu nvals %zu blocks %zu args %zu\n", p->ids[k], zf, nvv, nbk, na); }
+    }
     if (p->verify_each) {
       rch_diag_list *vd = NULL;
       if (rch_v1_verify(m, 0, &vd) != RCH_OK) {
