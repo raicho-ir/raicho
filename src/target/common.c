@@ -297,7 +297,7 @@ uint8_t *rch_slots_in_use(rch_module *m, const rch_func *f) {
 }
 
 /* live intervals in block order (stretched over loops); weights count touches by loop depth */
-static void build_intervals(rch_func *f, uint64_t *w, uint32_t *lo, uint32_t *hi, uint8_t *depth, uint32_t *bs, uint32_t *be) {
+void rch_build_intervals(rch_func *f, uint64_t *w, uint32_t *lo, uint32_t *hi, uint8_t *depth, uint32_t *bs, uint32_t *be) {
   size_t bi, q, nv = f->nvals;
   uint32_t pos = 0, nstamp = 0, *stackb, *mark;
   unsigned k;
@@ -465,7 +465,7 @@ uint32_t rch_assign_frame_slots(rch_module *mod, rch_func *f, const uint8_t *isc
   uint32_t *hend = rch_arena_alloc(&mod->arena, (nv + 1) * 4, 4), *hslot = rch_arena_alloc(&mod->arena, (nv + 1) * 4, 4);
   uint32_t *freel = rch_arena_alloc(&mod->arena, (nv + 1) * 4, 4), nfree = 0, nslots = 0;
   memset(depth, 0, f->nblocks + 1);
-  build_intervals(f, w, lo, hi, depth, bs, be);
+  rch_build_intervals(f, w, lo, hi, depth, bs, be);
   for (i = 0; i < nv; i++) { slot[i] = 0; if (lo[i] <= hi[i] && !isconst[i] && vreg[i] < 0 && fvreg[i] < 0) ord[n++] = (uint32_t)i; }
   /* sort by interval start (heap-free shell sort) */
   { size_t gap, x, y; for (gap = n / 2; gap; gap /= 2) for (x = gap; x < n; x++) { uint32_t v = ord[x]; for (y = x; y >= gap && lo[ord[y - gap]] > lo[v]; y -= gap) ord[y] = ord[y - gap]; ord[y] = v; } }
@@ -522,7 +522,7 @@ uint32_t rch_assign_callee_saved(rch_module *mod, rch_func *f, const uint8_t *is
   if (nregs > 32) nregs = 32;
   memset(done, 0, nv + 1);
   memset(depth, 0, f->nblocks + 1);
-  build_intervals(f, w, lo, hi, depth, bs, be);
+  rch_build_intervals(f, w, lo, hi, depth, bs, be);
   for (k = 0; k < nregs; k++) {
     ilo[k] = rch_arena_alloc(&mod->arena, (nv + 1) * 4, 4);
     ihi[k] = rch_arena_alloc(&mod->arena, (nv + 1) * 4, 4);
