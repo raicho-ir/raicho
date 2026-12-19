@@ -1148,6 +1148,7 @@ static void emit_ehframe(em *e) {
   rch_buf_put(b, cie_body, sizeof cie_body);
   while ((b->len - cie) % 8) rch_buf_u8(b, 0);
   rch_buf_patch32(b, cie, (uint32_t)(b->len - cie - 4));
+  int32_t eh_tsym = rch_obj_add_symbol(e->o, ".text", e->text_sec, 0, 0, BIND_LOCAL, SYM_SECTION, 0);
   for (i = 0; i < e->m->nfuncs; i++) {
     const obj_sym *s = &e->o->syms[e->fsym[i]];
     uint32_t fr;
@@ -1157,7 +1158,7 @@ static void emit_ehframe(em *e) {
     rch_buf_u32(b, 0);
     rch_buf_u32(b, (uint32_t)(at + 4 - cie));
     rch_buf_u32(b, 0);
-    rch_obj_add_reloc(e->o, sec, b->len - 4, RELOC_PC32, e->fsym[i], 0);
+    rch_obj_add_reloc(e->o, sec, b->len - 4, RELOC_PC32, eh_tsym, (int64_t)s->value);
     rch_buf_u32(b, (uint32_t)s->size);
     rch_buf_u8(b, 0);
     rch_buf_u8(b, 0x04); rch_buf_u32(b, (uint32_t)(e->fn_p1[i] - s->value));
