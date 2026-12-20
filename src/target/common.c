@@ -90,6 +90,12 @@ rch_status rch_emit_globals(rch_module *m, rch_obj *o, int os, int32_t *fsym, in
     bool def = f->nblocks && f->link != RCH_LINK_EXTERN_DECL;
     fsym[i] = rch_obj_add_symbol(o, f->name, -1, 0, 0, def ? bind_of(f->link) : (f->fflags & RCH_FN_WEAKREF) ? BIND_WEAK : BIND_GLOBAL, def ? SYM_FUNC : SYM_NOTYPE, f->vis);
   }
+  for (i = 0; i < m->naliases; i++) {
+    const rch_alias *al = &m->aliases[i];
+    int32_t ts = (al->target & RCH_SYM_FUNC_BIT) ? fsym[al->target & ~RCH_SYM_FUNC_BIT] : gsym[al->target];
+    int32_t as = rch_obj_add_symbol(o, al->name, -1, 0, 0, bind_of(al->link), SYM_NOTYPE, al->vis);
+    o->syms[as].alias_plus1 = ts + 1;
+  }
   /* global relocations (need all symbols) */
   for (i = 0; i < m->nglobals; i++) {
     rch_global *g = &m->globals[i];

@@ -256,6 +256,8 @@ typedef struct rch_meta_blob {
   size_t len;
 } rch_meta_blob;
 
+typedef struct rch_alias { char *name; uint32_t target; uint8_t link, vis; } rch_alias;
+
 struct rch_module {
   const rch_host_t *host;
   rch_arena arena;
@@ -265,6 +267,8 @@ struct rch_module {
   size_t nglobals, capglobals;
   rch_func **funcs;
   size_t nfuncs, capfuncs;
+  rch_alias *aliases;      /* extra global names for an existing function or global (not serialized) */
+  size_t naliases, capaliases;
   uint32_t req_exts, opt_exts;
   /* debug information (optional extension 0) */
   const char **files;

@@ -53,8 +53,20 @@ void rch_obj_add_reloc(rch_obj *o, int32_t sec, uint64_t off, obj_reloc_kind kin
   RCH_PUSH(&o->arena, o->relocs, o->nrelocs, o->caprelocs, r);
 }
 
+static void resolve_aliases(rch_obj *o) {
+  size_t i;
+  for (i = 0; i < o->nsyms; i++) {
+    obj_sym *s = &o->syms[i];
+    if (s->alias_plus1) {
+      const obj_sym *t = &o->syms[s->alias_plus1 - 1];
+      s->sec = t->sec; s->value = t->value; s->size = t->size; s->type = t->type;
+    }
+  }
+}
+
 rch_status rch_v1_obj_write(const rch_obj *o, rch_write_cb cb, void *ctx) {
   rch_buf b;
+  resolve_aliases((rch_obj *)o);
   bool ok;
   int rc;
   rch_buf_init(&b, o->host);

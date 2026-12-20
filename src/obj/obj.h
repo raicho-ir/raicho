@@ -33,6 +33,7 @@ typedef struct obj_sym {
   obj_symtype type;
   uint8_t vis;        /* rch_vis */
   bool dllimport;
+  int32_t alias_plus1; /* 1 + index of the symbol this one is another name for (0 = none) */
 } obj_sym;
 
 /* common relocation names; the writers map them to ELF/COFF numbers */

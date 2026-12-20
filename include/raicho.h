@@ -305,6 +305,8 @@ void rch_v1_astore(rch_builder *b, rch_type t, rch_val addr, rch_val v);
 rch_val rch_v1_armw(rch_builder *b, rch_op op, rch_type t, rch_val addr, rch_val v);
 rch_val rch_v1_acas(rch_builder *b, rch_type t, rch_val addr, rch_val expected, rch_val desired);
 void rch_v1_fence(rch_builder *b);
+/* define NAME as another global name for an existing function or global (ELF/COFF/Mach-O objects) */
+void rch_v1_module_add_alias(rch_module *m, const char *name, rch_sym target, rch_link link, rch_vis vis);
 void rch_v1_rawcode(rch_builder *b, uint32_t global); /* emit a constant global's bytes as machine code */
 
 #define rch_add(b, t, x, y) rch_binop((b), RCH_OP_ADD, (t), (x), (y))
@@ -472,6 +474,7 @@ void rch_v1_jit_free(rch_jit *j);
 #define rch_fconst_bits rch_v1_fconst_bits
 #define rch_fence rch_v1_fence
 #define rch_rawcode rch_v1_rawcode
+#define rch_module_add_alias rch_v1_module_add_alias
 #define rch_func_at rch_v1_func_at
 #define rch_func_count rch_v1_func_count
 #define rch_func_find rch_v1_func_find

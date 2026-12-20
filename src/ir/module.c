@@ -449,3 +449,11 @@ rch_module *rch_module_clone(const rch_module *src) {
   }
   return m;
 }
+
+void rch_v1_module_add_alias(rch_module *m, const char *name, rch_sym target, rch_link link, rch_vis vis) {
+  rch_alias a;
+  a.name = rch_arena_strdup(&m->arena, name);
+  a.target = target;
+  a.link = (uint8_t)link; a.vis = (uint8_t)vis;
+  RCH_PUSH(&m->arena, m->aliases, m->naliases, m->capaliases, a);
+}
