@@ -41,6 +41,7 @@ static uint32_t reloc_type(const rch_obj *o, obj_reloc_kind k, bool *ok) {
       case RELOC_CALL: return 4;
       case RELOC_ABS64: return 1;
       case RELOC_ABS32: return 10;
+      case RELOC_ABS32S: return 11;
       case RELOC_GOTPC32: return 42;
       case RELOC_TLS_GD: return 19;
       case RELOC_TLS_LD: return 20;

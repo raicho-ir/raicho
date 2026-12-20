@@ -405,6 +405,17 @@ rch_status rch_v1_obj_write_exe(const rch_obj *o, int format, const char *entry,
                                 char *err, size_t errn);
 void rch_v1_obj_free(rch_obj *o);
 
+/* Building objects directly (for assemblers).  arch: 0 x86_64, 1 aarch64, 2 riscv64; os: 0 linux, 1 windows, 2 macos.
+ * Section kinds: 0 text, 1 rodata, 2 data, 3 bss, 4 tls data, 5 tls bss, 7 note.GNU-stack, 8 custom;
+ * flags: 1 read, 2 write, 4 exec, 8 alloc.  Symbol binds: 0 local, 1 global, 2 weak; types: 0 none, 1 func, 2 data, 3 tls.
+ * Relocation kinds: 0 pc32, 1 call (plt32), 2 abs64, 3 abs32, 4 gotpcrel, 7 tls gd, 8 tls ld, 9 gottpoff, 10 tpoff, 11 dtpoff32, 19 abs32s. */
+rch_obj *rch_v1_obj_create(int arch, int os);
+int32_t rch_v1_obj_section(rch_obj *o, const char *name, int kind, unsigned flags, unsigned align);
+void rch_v1_obj_section_data(rch_obj *o, int32_t sec, const uint8_t *data, size_t len, uint64_t bss_size);
+void rch_v1_obj_section_align(rch_obj *o, int32_t sec, unsigned align);
+int32_t rch_v1_obj_symbol(rch_obj *o, const char *name, int32_t sec, uint64_t value, uint64_t size, int bind, int type, int vis);
+void rch_v1_obj_reloc(rch_obj *o, int32_t sec, uint64_t off, int kind, int32_t sym, int64_t addend);
+
 /* Optimization only (module is rewritten in place). */
 rch_status rch_v1_optimize(rch_module *m, const rch_pipeline *p, rch_diag_list **diags);
 
@@ -516,6 +527,12 @@ void rch_v1_jit_free(rch_jit *j);
 #define rch_module_set_exts rch_v1_module_set_exts
 #define rch_module_write rch_v1_module_write
 #define rch_obj_free rch_v1_obj_free
+#define rch_obj_create rch_v1_obj_create
+#define rch_obj_section rch_v1_obj_section
+#define rch_obj_section_data rch_v1_obj_section_data
+#define rch_obj_section_align rch_v1_obj_section_align
+#define rch_obj_symbol rch_v1_obj_symbol
+#define rch_obj_reloc rch_v1_obj_reloc
 #define rch_obj_write rch_v1_obj_write
 #define rch_obj_write_exe rch_v1_obj_write_exe
 #define rch_optimize rch_v1_optimize

@@ -108,3 +108,21 @@ void rch_v1_obj_free(rch_obj *o) {
   rch_arena_release(&o->arena);
   rch_host_free(h, o, sizeof *o, 16);
 }
+
+/* ---- public object-building API (used by assemblers built on top of the library) ---- */
+rch_obj *rch_v1_obj_create(int arch, int os) { return rch_obj_new(rch_v1_host_default(), arch, os); }
+int32_t rch_v1_obj_section(rch_obj *o, const char *name, int kind, unsigned flags, unsigned align) {
+  return rch_obj_add_section(o, name, (rch_seckind)kind, flags, align);
+}
+void rch_v1_obj_section_data(rch_obj *o, int32_t sec, const uint8_t *data, size_t len, uint64_t bss_size) {
+  obj_sec *s = &o->secs[sec];
+  if (len) rch_buf_put(&s->data, data, len);
+  s->bss_size = bss_size;
+}
+void rch_v1_obj_section_align(rch_obj *o, int32_t sec, unsigned align) { if (align > o->secs[sec].align) o->secs[sec].align = align; }
+int32_t rch_v1_obj_symbol(rch_obj *o, const char *name, int32_t sec, uint64_t value, uint64_t size, int bind, int type, int vis) {
+  return rch_obj_add_symbol(o, name, sec, value, size, (obj_bind)bind, (obj_symtype)type, (uint8_t)vis);
+}
+void rch_v1_obj_reloc(rch_obj *o, int32_t sec, uint64_t off, int kind, int32_t sym, int64_t addend) {
+  rch_obj_add_reloc(o, sec, off, (obj_reloc_kind)kind, sym, addend);
+}
