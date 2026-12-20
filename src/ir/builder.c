@@ -245,6 +245,11 @@ rch_val rch_v1_acas(rch_builder *b, rch_type t, rch_val addr, rch_val expected, 
   i.a = addr; i.b = expected; i.c = desired;
   return emit(b, &i);
 }
+void rch_v1_rawcode(rch_builder *b, uint32_t global) {
+  rch_ins i = blank(RCH_OP_RAWCODE, 0);
+  i.a = global;
+  emit(b, &i);
+}
 void rch_v1_fence(rch_builder *b) {
   rch_ins i = blank(RCH_OP_FENCE, 0);
   emit(b, &i);

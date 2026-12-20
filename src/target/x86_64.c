@@ -1236,6 +1236,22 @@ static void emit_func(em *e, rch_func *f) {
 
   while (e->code->len % 16) u8(e, 0x90);
   start = e->code->len;
+  if (f->fflags & RCH_FN_NAKED) {
+    finfo *fi = &e->fi[f->index];
+    obj_sym *s;
+    memset(fi, 0, sizeof *fi);
+    fi->start = (uint32_t)start;
+    e->pro_end[f->index] = start;
+    e->fn_nsaved[f->index] = 0;
+    for (bi = 0; bi < f->nblocks; bi++)
+      for (q = 0; q < f->blocks[bi]->nins; q++) {
+        const rch_ins *in = &f->blocks[bi]->ins[q];
+        if (in->op == RCH_OP_RAWCODE) { const rch_global *g = &e->m->globals[in->a]; rch_buf_put(e->code, g->init, g->init_len); }
+      }
+    s = &e->o->syms[e->fsym[f->index]];
+    s->sec = e->text_sec; s->value = start; s->size = e->code->len - start;
+    return;
+  }
   { /* attribute the prologue to the function's first source line */
     size_t zb, zq;
     for (zb = 0; zb < f->nblocks && !e->last_loc; zb++)

@@ -60,6 +60,7 @@ typedef enum rch_dll { RCH_DLL_NONE = 0, RCH_DLL_IMPORT = 1, RCH_DLL_EXPORT = 2 
 #define RCH_FN_ALWAYS_INLINE 0x2u
 #define RCH_FN_NORETURN 0x4u
 #define RCH_FN_COLD 0x8u
+#define RCH_FN_NAKED 0x200u   /* x86_64: no prologue/epilogue; the body is its RAWCODE instructions */
 #define RCH_FN_WEAKREF 0x100u /* undefined declaration that may stay unresolved (weak reference) */
 
 #define RCH_GF_CONST 0x1u
@@ -304,6 +305,7 @@ void rch_v1_astore(rch_builder *b, rch_type t, rch_val addr, rch_val v);
 rch_val rch_v1_armw(rch_builder *b, rch_op op, rch_type t, rch_val addr, rch_val v);
 rch_val rch_v1_acas(rch_builder *b, rch_type t, rch_val addr, rch_val expected, rch_val desired);
 void rch_v1_fence(rch_builder *b);
+void rch_v1_rawcode(rch_builder *b, uint32_t global); /* emit a constant global's bytes as machine code */
 
 #define rch_add(b, t, x, y) rch_binop((b), RCH_OP_ADD, (t), (x), (y))
 #define rch_sub(b, t, x, y) rch_binop((b), RCH_OP_SUB, (t), (x), (y))
@@ -469,6 +471,7 @@ void rch_v1_jit_free(rch_jit *j);
 #define rch_fconst rch_v1_fconst
 #define rch_fconst_bits rch_v1_fconst_bits
 #define rch_fence rch_v1_fence
+#define rch_rawcode rch_v1_rawcode
 #define rch_func_at rch_v1_func_at
 #define rch_func_count rch_v1_func_count
 #define rch_func_find rch_v1_func_find
