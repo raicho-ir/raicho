@@ -405,6 +405,12 @@ rch_status rch_v1_obj_write_exe(const rch_obj *o, int format, const char *entry,
                                 char *err, size_t errn);
 void rch_v1_obj_free(rch_obj *o);
 
+/* Built-in static linking of several inputs.  Each input is an ELF64 relocatable object or an ar archive
+ * (members are pulled in on demand, like a Unix linker).  The result is one merged object that can be passed to
+ * rch_obj_write_exe.  On RCH_ERR_LINK a message is left in err. */
+typedef struct rch_link_input { const char *name; const uint8_t *data; size_t len; } rch_link_input;
+rch_status rch_v1_link_inputs(const rch_link_input *in, size_t n, rch_obj **out, char *err, size_t errn);
+
 /* Building objects directly (for assemblers).  arch: 0 x86_64, 1 aarch64, 2 riscv64; os: 0 linux, 1 windows, 2 macos.
  * Section kinds: 0 text, 1 rodata, 2 data, 3 bss, 4 tls data, 5 tls bss, 7 note.GNU-stack, 8 custom;
  * flags: 1 read, 2 write, 4 exec, 8 alloc.  Symbol binds: 0 local, 1 global, 2 weak; types: 0 none, 1 func, 2 data, 3 tls.
@@ -535,6 +541,7 @@ void rch_v1_jit_free(rch_jit *j);
 #define rch_obj_reloc rch_v1_obj_reloc
 #define rch_obj_write rch_v1_obj_write
 #define rch_obj_write_exe rch_v1_obj_write_exe
+#define rch_link_inputs rch_v1_link_inputs
 #define rch_optimize rch_v1_optimize
 #define rch_ovf rch_v1_ovf
 #define rch_pipeline_free rch_v1_pipeline_free
