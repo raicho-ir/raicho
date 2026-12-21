@@ -162,6 +162,153 @@ static rch_obj *read_elf(const uint8_t *d, size_t len, const char *name, char *e
   return o;
 }
 
+
+/* ---- COFF / AMD64 ---- */
+static rch_obj *read_coff(const uint8_t *d, size_t len, const char *name, char *err, size_t errn) {
+  uint32_t symptr, nsyms, i;
+  uint16_t nsec, optsz;
+  rch_obj *o;
+  int32_t *secmap, *symmap;
+  const uint8_t *shp, *strtab;
+  if (len < 20 || rd16(d) != 0x8664) { seterr(err, errn, "%s: not an AMD64 COFF object", name); return NULL; }
+  nsec = rd16(d + 2); symptr = rd32(d + 8); nsyms = rd32(d + 12); optsz = rd16(d + 16);
+  shp = d + 20 + optsz;
+  if (20 + (size_t)optsz + (size_t)nsec * 40 > len || (nsyms && symptr + (uint64_t)nsyms * 18 > len)) { seterr(err, errn, "%s: truncated COFF file", name); return NULL; }
+  strtab = d + symptr + (size_t)nsyms * 18;
+  o = rch_obj_new(rch_v1_host_default(), ARCH_X86_64, OS_WINDOWS);
+  secmap = calloc((size_t)nsec + 1, sizeof(int32_t));
+  symmap = calloc((size_t)nsyms + 1, sizeof(int32_t));
+  for (i = 0; i < nsec; i++) {
+    const uint8_t *h = shp + (size_t)i * 40;
+    char nm[300];
+    uint32_t chars = rd32(h + 36), raw = rd32(h + 20), sz = rd32(h + 16), vsz = rd32(h + 8);
+    rch_seckind k;
+    uint32_t fl = SECF_ALLOC | SECF_READ;
+    unsigned al;
+    int32_t si;
+    secmap[i] = -1;
+    if (h[0] == '/') { uint32_t off = (uint32_t)atoi((const char *)h + 1); snprintf(nm, sizeof nm, "%s", (const char *)strtab + off); }
+    else { memcpy(nm, h, 8); nm[8] = 0; }
+    if ((chars & 0x02000000) || (chars & 0x00000200) || !strncmp(nm, ".debug", 6) || !strcmp(nm, ".drectve")) continue; /* discardable, info, debug */
+    if (chars & 0x80) k = SEC_BSS;
+    else if (!strcmp(nm, ".pdata")) k = SEC_PDATA;
+    else if (!strcmp(nm, ".xdata")) k = SEC_XDATA;
+    else if (chars & 0x20) k = (chars & 0x1000) ? SEC_COMDAT_TEXT : SEC_TEXT;
+    else if (chars & 0x80000000u) k = (chars & 0x1000) ? SEC_COMDAT_DATA : SEC_DATA;
+    else k = SEC_RODATA;
+    if (chars & 0x80000000u) fl |= SECF_WRITE;
+    if (chars & 0x20000000u) fl |= SECF_EXEC;
+    al = (chars >> 20) & 15; al = al ? 1u << (al - 1) : 1;
+    si = rch_obj_add_section(o, nm, k, fl, al);
+    if (k == SEC_BSS) o->secs[si].bss_size = sz ? sz : vsz;
+    else if (sz) {
+      if ((uint64_t)raw + sz > len) { seterr(err, errn, "%s: section out of range", name); free(secmap); free(symmap); return NULL; }
+      rch_buf_put(&o->secs[si].data, d + raw, sz);
+    }
+    secmap[i] = si;
+  }
+  for (i = 0; i < nsyms; i++) {
+    const uint8_t *s = d + symptr + (size_t)i * 18;
+    char nm[300];
+    int16_t sn = (int16_t)rd16(s + 12);
+    uint8_t cls = s[16], naux = s[17];
+    uint32_t val = rd32(s + 8);
+    int32_t sec = -1;
+    obj_symtype st = (rd16(s + 14) & 0xf0) == 0x20 ? SYM_FUNC : SYM_NOTYPE;
+    obj_bind bind = cls == 2 ? BIND_GLOBAL : cls == 105 ? BIND_WEAK : BIND_LOCAL;
+    symmap[i] = -1;
+    if (rd32(s) == 0) snprintf(nm, sizeof nm, "%s", (const char *)strtab + rd32(s + 4));
+    else { memcpy(nm, s, 8); nm[8] = 0; }
+    if (cls == 103 || sn == -2 || sn == -1) { i += naux; continue; } /* file, debug, absolute */
+    if (sn > 0) { if ((size_t)sn > nsec || secmap[sn - 1] < 0) { i += naux; continue; } sec = secmap[sn - 1]; }
+    else if (cls == 2 && val) { /* common */
+      sec = rch_obj_add_section(o, ".bss.common", SEC_BSS, SECF_READ | SECF_WRITE | SECF_ALLOC, 16);
+      o->secs[sec].bss_size = val; val = 0; st = SYM_DATA;
+    }
+    if (cls == 3 && sn > 0 && val == 0) st = SYM_SECTION;
+    if (cls == 6) { i += naux; continue; } /* label */
+    symmap[i] = rch_obj_add_symbol(o, nm, sec, val, 0, bind, st, 0);
+    i += naux;
+  }
+  for (i = 0; i < nsec; i++) {
+    const uint8_t *h = shp + (size_t)i * 40;
+    uint32_t relptr = rd32(h + 24), nrel = rd16(h + 32), j;
+    if (secmap[i] < 0 || !nrel) continue;
+    if ((rd32(h + 36) & 0x01000000) && nrel == 0xffff) nrel = rd32(d + relptr); /* extended relocation count: unsupported detail kept simple */
+    for (j = 0; j < nrel; j++) {
+      const uint8_t *r = d + relptr + (size_t)j * 10;
+      uint32_t off = rd32(r), si = rd32(r + 4), t = rd16(r + 8);
+      obj_reloc_kind k; int sz = 4; int64_t extra = 0;
+      uint8_t *p;
+      obj_sec *sc = &o->secs[secmap[i]];
+      switch (t) {
+        case 1: k = RELOC_ABS64; sz = 8; break;
+        case 2: k = RELOC_ABS32; break;
+        case 3: k = RELOC_ADDR32NB; break;
+        case 4: k = RELOC_PC32; extra = -4; break;
+        case 5: case 6: case 7: case 8: case 9: k = RELOC_PC32; extra = -4 - (int64_t)(t - 4); break;
+        case 10: k = RELOC_SECTION; sz = 2; break;
+        case 11: k = RELOC_SECREL32; break;
+        default: seterr(err, errn, "%s: unsupported COFF relocation type", name); free(secmap); free(symmap); return NULL;
+      }
+      if (si >= nsyms || symmap[si] < 0) continue;
+      if (sc->kind == SEC_BSS || (uint64_t)off + sz > sc->data.len) continue;
+      p = sc->data.data + off;
+      { int64_t a;
+        if (sz == 8) { a = (int64_t)rd64(p); } else if (sz == 2) a = 0; else a = (int32_t)rd32(p);
+        memset(p, 0, (size_t)sz);
+        rch_obj_add_reloc(o, secmap[i], off, k, symmap[si], a + extra); }
+    }
+  }
+  free(secmap); free(symmap);
+  return o;
+}
+
+static rch_obj *read_any(const uint8_t *d, size_t len, const char *name, char *err, size_t errn) {
+  if (len >= 4 && !memcmp(d, "\x7f" "ELF", 4)) return read_elf(d, len, name, err, errn);
+  return read_coff(d, len, name, err, errn);
+}
+
+static const char *const crt_msvcrt[] = {
+  "memcpy","memmove","memset","memcmp","memchr","strlen","strcpy","strncpy","strcat","strncat","strcmp","strncmp","strcoll","strchr","strrchr",
+  "strstr","strpbrk","strspn","strcspn","strtok","strerror","strxfrm","isalnum","isalpha","iscntrl","isdigit","isgraph","islower","isprint",
+  "ispunct","isspace","isupper","isxdigit","tolower","toupper","malloc","calloc","realloc","free","abort","exit","_exit","atexit","abs","labs",
+  "div","ldiv","atoi","atol","atof","strtol","strtoul","strtod","rand","srand","qsort","bsearch","getenv","system","printf","fprintf","sprintf",
+  "vprintf","vfprintf","vsprintf","scanf","fscanf","sscanf","puts","putchar","fputs","fputc","putc","getchar","fgetc","getc","fgets","ungetc",
+  "fopen","fclose","fflush","fread","fwrite","fseek","ftell","rewind","feof","ferror","remove","rename","perror","tmpfile","setbuf","setvbuf",
+  "clearerr","__iob_func","_errno","__getmainargs","_fileno","_snprintf","_vsnprintf","_strdup","_stricmp","_strnicmp","_getcwd","_chdir","_unlink",
+  "_open","_close","_read","_write","_lseek","_isatty","_getpid","_access","_mkdir","_rmdir","_putenv","_setmode","_environ","signal","raise",
+  "sin","cos","tan","asin","acos","atan","atan2","sinh","cosh","tanh","exp","log","log10","pow","sqrt","ceil","floor","fabs","fmod","ldexp","frexp","modf",
+  "time","clock","difftime","localtime","gmtime","mktime","strftime","ctime","asctime","_setjmp","longjmp","_time64","_localtime64","_gmtime64",0};
+static const char *const crt_ucrt[] = {
+  "round","trunc","cbrt","hypot","log2","fmax","fmin","strtof","llabs","strtoll","strtoull","lround","llround","rint","nearbyint","expm1","log1p",
+  "remainder","copysign","scalbn","fdim","fma","roundf","truncf","sinf","cosf","tanf","sqrtf","powf","expf","logf","floorf","ceilf","fabsf","fmodf",
+  "atan2f","atanf","log10f","hypotf","_aligned_malloc","_aligned_free","aligned_alloc","lrint","llrint","tgamma","lgamma","erf","erfc","exp2",0};
+static int in_list(const char *const *l, const char *n) { for (; *l; l++) if (!strcmp(*l, n)) return 1; return 0; }
+
+/* undefined symbols of a Windows link become imports: C library names from msvcrt.dll / ucrtbase.dll, others from kernel32 */
+static void windows_imports(rch_obj *d) {
+  size_t i;
+  for (i = 0; i < d->nsyms; i++) {
+    obj_sym *s = &d->syms[i];
+    char buf[300];
+    const char *dll = 0, *nm = s->name;
+    if (s->sec >= 0 || s->bind == BIND_LOCAL || !s->name[0] || strchr(s->name, '!')) continue;
+    if (!strcmp(nm, "snprintf")) { dll = "msvcrt.dll"; nm = "_snprintf"; }
+    else if (!strcmp(nm, "vsnprintf")) { dll = "msvcrt.dll"; nm = "_vsnprintf"; }
+    else if (!strcmp(nm, "strdup")) { dll = "msvcrt.dll"; nm = "_strdup"; }
+    else if (!strcmp(nm, "strcasecmp")) { dll = "msvcrt.dll"; nm = "_stricmp"; }
+    else if (!strcmp(nm, "strncasecmp")) { dll = "msvcrt.dll"; nm = "_strnicmp"; }
+    else if (!strcmp(nm, "setjmp")) { dll = "msvcrt.dll"; nm = "_setjmp"; }
+    else if (!strcmp(nm, "hypot")) { dll = "msvcrt.dll"; nm = "_hypot"; }
+    else if (in_list(crt_msvcrt, nm)) dll = "msvcrt.dll";
+    else if (in_list(crt_ucrt, nm)) dll = "ucrtbase.dll";
+    if (!dll) continue;
+    snprintf(buf, sizeof buf, "%s!%s", dll, nm);
+    s->name = rch_arena_strdup(&d->arena, buf);
+  }
+}
+
 /* ---- merging ---- */
 typedef struct { rch_obj *dst; char **names; size_t *idx; size_t cap; } deftab;
 
@@ -194,7 +341,7 @@ static void dt_grow(mstate *m) {
 static int merge_obj(mstate *m, const rch_obj *src, const char *name, char *err, size_t errn) {
   rch_obj *d = m->dst;
   size_t i, secbase = d->nsecs, symbase = d->nsyms;
-  if (src->arch != d->arch) { seterr(err, errn, "%s: architecture differs from the other inputs", name); return 1; }
+  if (src->arch != d->arch || src->os != d->os) { seterr(err, errn, "%s: architecture differs from the other inputs", name); return 1; }
   for (i = 0; i < src->nsecs; i++) {
     const obj_sec *s = &src->secs[i];
     int32_t n = rch_obj_add_section(d, s->name, s->kind, s->flags, s->align);
@@ -214,6 +361,7 @@ static int merge_obj(mstate *m, const rch_obj *src, const char *name, char *err,
         obj_sym *old = &d->syms[m->t.idx[f]];
         if (old->bind == BIND_WEAK && ns->bind != BIND_WEAK) { old->sec = -1; old->bind = BIND_WEAK; m->t.idx[f] = (size_t)ni; }
         else if (ns->bind == BIND_WEAK) { ns->sec = -1; }
+        else if (src->secs[s->sec].kind == SEC_COMDAT_TEXT || src->secs[s->sec].kind == SEC_COMDAT_DATA) { ns->sec = -1; ns->bind = BIND_WEAK; }
         else { seterr(err, errn, "duplicate symbol '%s'", ns->name); return 1; }
       } else {
         m->t.names[-1 - f] = ns->name; m->t.idx[-1 - f] = (size_t)ni; m->ndef++;
@@ -320,7 +468,7 @@ rch_status rch_v1_link_inputs(const rch_link_input *in, size_t n, rch_obj **out,
         if (!strncmp(nm, "// ", 3)) { longnames = d + p; lnlen = sz; }
         else if (nm[0] == '/' && (nm[1] == ' ' || nm[1] == 0)) { /* symbol table: ignored, members are scanned */ }
         else if (!strncmp(nm, "/SYM64/", 7)) { }
-        else if (sz >= 4 && !memcmp(d + p, "\x7f" "ELF", 4)) {
+        else if (sz >= 20 && (!memcmp(d + p, "\x7f" "ELF", 4) || (d[p] == 0x64 && d[p + 1] == 0x86))) {
           char mn[256];
           char *slash;
           rch_obj *o;
@@ -330,7 +478,7 @@ rch_status rch_v1_link_inputs(const rch_link_input *in, size_t n, rch_obj **out,
             mn[q] = 0;
           } else { memcpy(mn, nm, 16); mn[16] = 0; slash = strchr(mn, '/'); if (slash) *slash = 0; }
           { char full[300]; snprintf(full, sizeof full, "%s(%s)", in[i].name ? in[i].name : "archive", mn);
-            o = read_elf(d + p, sz, full, err, errn);
+            o = read_any(d + p, sz, full, err, errn);
             if (!o) { return RCH_ERR_LINK; }
             if (nmem >= capmem) { capmem = capmem ? capmem * 2 : 64; mem = realloc(mem, capmem * sizeof *mem); }
             { char *cp = malloc(strlen(full) + 1); memcpy(cp, full, strlen(full) + 1); mem[nmem].name = cp; } mem[nmem].o = o; mem[nmem].used = 0; nmem++; }
@@ -338,7 +486,7 @@ rch_status rch_v1_link_inputs(const rch_link_input *in, size_t n, rch_obj **out,
         p += sz + (sz & 1);
       }
     } else {
-      rch_obj *o = read_elf(d, len, in[i].name ? in[i].name : "input", err, errn);
+      rch_obj *o = read_any(d, len, in[i].name ? in[i].name : "input", err, errn);
       if (!o) return RCH_ERR_LINK;
       if (!m.dst) {
         m.dst = rch_obj_new(rch_v1_host_default(), o->arch, o->os);
@@ -367,8 +515,9 @@ rch_status rch_v1_link_inputs(const rch_link_input *in, size_t n, rch_obj **out,
   }
   for (i = 0; i < nmem; i++) { rch_v1_obj_free(mem[i].o); free((void *)mem[i].name); }
   free(mem); free(m.t.names); free(m.t.idx);
-  collect_arrays(m.dst, ".init_array", "__init_array_start", "__init_array_end");
-  collect_arrays(m.dst, ".fini_array", "__fini_array_start", "__fini_array_end");
+  if (m.dst->os == OS_WINDOWS) windows_imports(m.dst);
+  else collect_arrays(m.dst, ".init_array", "__init_array_start", "__init_array_end");
+  if (m.dst->os != OS_WINDOWS) collect_arrays(m.dst, ".fini_array", "__fini_array_start", "__fini_array_end");
   *out = m.dst;
   return RCH_OK;
 }
