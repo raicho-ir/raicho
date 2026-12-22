@@ -457,6 +457,21 @@ void rch_build_intervals(rch_func *f, uint64_t *w, uint32_t *lo, uint32_t *hi, u
   }
 }
 
+/* a function that calls setjmp resumes after the call a second time: its spill slots must keep their values */
+static bool calls_returns_twice(rch_module *mod, const rch_func *f) {
+  size_t bi, q;
+  for (bi = 0; bi < f->nblocks; bi++)
+    for (q = 0; q < f->blocks[bi]->nins; q++) {
+      const rch_ins *in = &f->blocks[bi]->ins[q];
+      if (in->op == RCH_OP_CALL && in->a < mod->nfuncs) {
+        const char *n = rch_v1_func_name(mod->funcs[in->a]);
+        if (n && (!strcmp(n, "setjmp") || !strcmp(n, "_setjmp") || !strcmp(n, "__sigsetjmp") || !strcmp(n, "sigsetjmp") ||
+                  !strcmp(n, "savectx") || !strcmp(n, "vfork") || !strcmp(n, "getcontext") || !strcmp(n, "__builtin_setjmp"))) return true;
+      }
+    }
+  return false;
+}
+
 /* Give every value that is not in a register a frame slot; values whose intervals do not overlap share one.
  * slot[v] is the slot index. Returns the number of slots used. */
 uint32_t rch_assign_frame_slots(rch_module *mod, rch_func *f, const uint8_t *isconst, const int8_t *vreg, const int8_t *fvreg, uint32_t *slot) {
@@ -470,6 +485,7 @@ uint32_t rch_assign_frame_slots(rch_module *mod, rch_func *f, const uint8_t *isc
   uint32_t *ord = rch_arena_alloc(&mod->arena, (nv + 1) * 4, 4);
   uint32_t *hend = rch_arena_alloc(&mod->arena, (nv + 1) * 4, 4), *hslot = rch_arena_alloc(&mod->arena, (nv + 1) * 4, 4);
   uint32_t *freel = rch_arena_alloc(&mod->arena, (nv + 1) * 4, 4), nfree = 0, nslots = 0;
+  bool twice = calls_returns_twice(mod, f);
   memset(depth, 0, f->nblocks + 1);
   rch_build_intervals(f, w, lo, hi, depth, bs, be);
   for (i = 0; i < nv; i++) { slot[i] = 0; if (lo[i] <= hi[i] && !isconst[i] && vreg[i] < 0 && fvreg[i] < 0) ord[n++] = (uint32_t)i; }
@@ -495,7 +511,7 @@ uint32_t rch_assign_frame_slots(rch_module *mod, rch_func *f, const uint8_t *isc
         }
       }
     }
-    sl = nfree ? freel[--nfree] : nslots++;
+    sl = (nfree && !twice) ? freel[--nfree] : nslots++;
     slot[v] = sl;
     { /* push (hi[v], sl) */
       size_t k2 = nh++;
