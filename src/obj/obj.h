@@ -93,5 +93,6 @@ bool rch_macho_write(const rch_obj *o, rch_buf *out);
 int rch_exe_link_macho(const rch_obj *o, const char *entry, rch_buf *out, char *err, size_t errn);
 int rch_exe_link_elf_pe(const rch_obj *o, int fmt, const char *entry, rch_buf *out, char *err, size_t errn);
 bool rch_exe_write_mz(rch_buf *out);
+int rch_exe_link_so(const rch_obj *o, const char *soname, rch_buf *out, char *err, size_t errn);
 
 #endif

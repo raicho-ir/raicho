@@ -99,6 +99,18 @@ rch_status rch_v1_obj_write_exe(const rch_obj *o, int format, const char *entry,
   return rc ? RCH_ERR_IO : RCH_OK;
 }
 
+rch_status rch_v1_obj_write_so(const rch_obj *o, const char *soname, rch_write_cb cb, void *ctx, char *err, size_t errn) {
+  rch_buf b;
+  int rc;
+  if (err && errn) err[0] = 0;
+  if (!o || o->os != OS_LINUX) { if (err && errn) snprintf(err, errn, "shared libraries are built for Linux targets only"); return RCH_ERR_TARGET; }
+  rch_buf_init(&b, o->host);
+  if (!rch_exe_link_so(o, soname, &b, err, errn) || b.failed) { rch_buf_free(&b); return RCH_ERR_LINK; }
+  rc = cb(ctx, b.data, b.len);
+  rch_buf_free(&b);
+  return rc ? RCH_ERR_IO : RCH_OK;
+}
+
 void rch_v1_obj_free(rch_obj *o) {
   size_t i;
   const rch_host_t *h;

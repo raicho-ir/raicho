@@ -405,6 +405,10 @@ rch_status rch_v1_obj_write_exe(const rch_obj *o, int format, const char *entry,
                                 char *err, size_t errn);
 void rch_v1_obj_free(rch_obj *o);
 
+/* Write a position-independent ELF shared object (x86-64, AArch64, RISC-V 64 Linux) from a merged object.  Undefined
+ * symbols become dynamic imports resolved by the dynamic linker; 32-bit absolute relocations are rejected. */
+rch_status rch_v1_obj_write_so(const rch_obj *o, const char *soname, rch_write_cb cb, void *ctx, char *err, size_t errn);
+
 /* Built-in static linking of several inputs.  Each input is an ELF64 relocatable object or an ar archive
  * (members are pulled in on demand, like a Unix linker).  The result is one merged object that can be passed to
  * rch_obj_write_exe.  On RCH_ERR_LINK a message is left in err. */
@@ -541,6 +545,7 @@ void rch_v1_jit_free(rch_jit *j);
 #define rch_obj_reloc rch_v1_obj_reloc
 #define rch_obj_write rch_v1_obj_write
 #define rch_obj_write_exe rch_v1_obj_write_exe
+#define rch_obj_write_so rch_v1_obj_write_so
 #define rch_link_inputs rch_v1_link_inputs
 #define rch_optimize rch_v1_optimize
 #define rch_ovf rch_v1_ovf
