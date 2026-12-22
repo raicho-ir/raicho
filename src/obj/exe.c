@@ -139,7 +139,7 @@ int rch_exe_link_elf_pe(const rch_obj *o, int fmt, const char *entry, rch_buf *o
   uint64_t hdr_size;
   uint64_t text_stub_off = 0, text_end;
   uint8_t *stub = NULL; size_t stub_len = 0;
-  imp *imps = NULL; size_t nimp = 0;
+  imp *imps = NULL; size_t nimp = 0; char *dpool = NULL;
   uint64_t entry_addr = 0, got_base = 0, got_n = 0, idata_rva = 0, idata_size = 0, iat_rva = 0, iat_size = 0;
   uint8_t *idata = NULL;
   uint64_t idata_dirsz = 0;
@@ -210,6 +210,7 @@ int rch_exe_link_elf_pe(const rch_obj *o, int fmt, const char *entry, rch_buf *o
   if (fmt == 1) {
     size_t cap = o->nsyms + 2;
     imps = xcalloc(cap, sizeof(imp));
+    dpool = xcalloc(cap, 64); /* dll names live here: the imp records are sorted, so they must not point into themselves */
     if (!imps) { fail(l, "out of memory", NULL); goto done; }
     imps[nimp].dll = "kernel32.dll"; imps[nimp].name = "ExitProcess"; imps[nimp++].sym = (size_t)-1;
     for (i = 0; i < o->nsyms; i++) if (o->syms[i].sec < 0 && !strcmp(o->syms[i].name, "rt_write")) {
@@ -228,8 +229,8 @@ int rch_exe_link_elf_pe(const rch_obj *o, int fmt, const char *entry, rch_buf *o
         if (def) continue;
       }
       (void)a;
-      imps[nimp].name = split_imp(s->name, imps[nimp].dllbuf, sizeof imps[nimp].dllbuf);
-      imps[nimp].dll = imps[nimp].dllbuf;
+      imps[nimp].name = split_imp(s->name, dpool + 64 * nimp, 64);
+      imps[nimp].dll = dpool + 64 * nimp;
       imps[nimp++].sym = i;
     }
   }
@@ -813,7 +814,7 @@ int rch_exe_link_elf_pe(const rch_obj *o, int fmt, const char *entry, rch_buf *o
 done:
   if (l->img) for (i = 0; i < nsec; i++) xfree(l->img[i]);
   xfree(l->addr); xfree(l->img); xfree(l->cls); xfree(l->symaddr); xfree(l->symok); xfree(l->got);
-  xfree(stub); xfree(imps); xfree(idata); xfree(tlsoff); xfree(tls_img);
+  xfree(stub); xfree(imps); xfree(dpool); xfree(idata); xfree(tlsoff); xfree(tls_img);
   return ok;
 }
 
