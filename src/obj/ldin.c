@@ -284,16 +284,29 @@ static const char *const crt_ucrt[] = {
   "round","trunc","cbrt","hypot","log2","fmax","fmin","strtof","llabs","strtoll","strtoull","lround","llround","rint","nearbyint","expm1","log1p",
   "remainder","copysign","scalbn","fdim","fma","roundf","truncf","sinf","cosf","tanf","sqrtf","powf","expf","logf","floorf","ceilf","fabsf","fmodf",
   "atan2f","atanf","log10f","hypotf","_aligned_malloc","_aligned_free","aligned_alloc","lrint","llrint","tgamma","lgamma","erf","erfc","exp2",0};
+/* POSIX names that msvcrt only provides with a leading underscore */
+static const char *posix_alias(const char *n) {
+  static const char *const t[][2] = {{"open","_open"},{"read","_read"},{"write","_write"},{"close","_close"},{"lseek","_lseek"},{"unlink","_unlink"},
+    {"getcwd","_getcwd"},{"chdir","_chdir"},{"access","_access"},{"isatty","_isatty"},{"getpid","_getpid"},{"mkdir","_mkdir"},{"rmdir","_rmdir"},
+    {"dup","_dup"},{"dup2","_dup2"},{"fileno","_fileno"},{"putenv","_putenv"},{"fdopen","_fdopen"},{"chmod","_chmod"},{"umask","_umask"},
+    {"stricmp","_stricmp"},{"strnicmp","_strnicmp"},{"strupr","_strupr"},{"strlwr","_strlwr"},{"mktemp","_mktemp"},{"tempnam","_tempnam"},{0,0}};
+  int i;
+  for (i = 0; t[i][0]; i++) if (!strcmp(n, t[i][0])) return t[i][1];
+  return 0;
+}
 static int in_list(const char *const *l, const char *n) { for (; *l; l++) if (!strcmp(*l, n)) return 1; return 0; }
 
 /* undefined symbols of a Windows link become imports: C library names from msvcrt.dll / ucrtbase.dll, others from kernel32 */
-static void windows_imports(rch_obj *d) {
+typedef struct { rch_obj *dst; char **names; size_t *idx; size_t cap; } deftab;
+static long dt_find(const deftab *t, const char *name);
+static void windows_imports(rch_obj *d, const deftab *defs) {
   size_t i;
   for (i = 0; i < d->nsyms; i++) {
     obj_sym *s = &d->syms[i];
     char buf[300];
     const char *dll = 0, *nm = s->name;
     if (s->sec >= 0 || s->bind == BIND_LOCAL || !s->name[0] || strchr(s->name, '!')) continue;
+    if (defs->cap && dt_find(defs, s->name) >= 0) continue; /* defined by one of the inputs */
     if (!strcmp(nm, "snprintf")) { dll = "msvcrt.dll"; nm = "_snprintf"; }
     else if (!strcmp(nm, "vsnprintf")) { dll = "msvcrt.dll"; nm = "_vsnprintf"; }
     else if (!strcmp(nm, "strdup")) { dll = "msvcrt.dll"; nm = "_strdup"; }
@@ -301,6 +314,7 @@ static void windows_imports(rch_obj *d) {
     else if (!strcmp(nm, "strncasecmp")) { dll = "msvcrt.dll"; nm = "_strnicmp"; }
     else if (!strcmp(nm, "setjmp")) { dll = "msvcrt.dll"; nm = "_setjmp"; }
     else if (!strcmp(nm, "hypot")) { dll = "msvcrt.dll"; nm = "_hypot"; }
+    else if (posix_alias(nm)) { dll = "msvcrt.dll"; nm = posix_alias(nm); }
     else if (in_list(crt_msvcrt, nm)) dll = "msvcrt.dll";
     else if (in_list(crt_ucrt, nm)) dll = "ucrtbase.dll";
     if (!dll) continue;
@@ -310,7 +324,6 @@ static void windows_imports(rch_obj *d) {
 }
 
 /* ---- merging ---- */
-typedef struct { rch_obj *dst; char **names; size_t *idx; size_t cap; } deftab;
 
 static uint64_t hstr(const char *s) { uint64_t h = 1469598103934665603ull; while (*s) { h ^= (uint8_t)*s++; h *= 1099511628211ull; } return h; }
 
@@ -514,8 +527,10 @@ rch_status rch_v1_link_inputs(const rch_link_input *in, size_t n, rch_obj **out,
     if (!changed) break;
   }
   for (i = 0; i < nmem; i++) { rch_v1_obj_free(mem[i].o); free((void *)mem[i].name); }
-  free(mem); free(m.t.names); free(m.t.idx);
-  if (m.dst->os == OS_WINDOWS) windows_imports(m.dst);
+  free(mem);
+  if (m.dst->os == OS_WINDOWS) windows_imports(m.dst, &m.t);
+  free(m.t.names); free(m.t.idx);
+  if (m.dst->os == OS_WINDOWS) (void)0;
   else collect_arrays(m.dst, ".init_array", "__init_array_start", "__init_array_end");
   if (m.dst->os != OS_WINDOWS) collect_arrays(m.dst, ".fini_array", "__fini_array_start", "__fini_array_end");
   *out = m.dst;
