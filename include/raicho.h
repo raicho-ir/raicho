@@ -41,7 +41,8 @@ typedef enum rch_cc {
   RCH_CC_C = 0,
   RCH_CC_FAST = 1,
   RCH_CC_SYSV = 2,
-  RCH_CC_WIN64 = 3
+  RCH_CC_WIN64 = 3,
+  RCH_CC_SYSV_X87 = 4 /* System V x86-64 where an f64 result travels in st0 (long double); callers and callees convert */
 } rch_cc;
 
 typedef enum rch_vis { RCH_VIS_DEFAULT = 0, RCH_VIS_HIDDEN = 1, RCH_VIS_PROTECTED = 2 } rch_vis;
@@ -191,6 +192,7 @@ rch_sig rch_v1_sig_new(rch_module *m, rch_type ret, const rch_type *params, size
 /* nfixed == (size_t)-1: not variadic */
 /* nret2: number of extra return registers (1..3) holding values of type ret2 */
 rch_sig rch_v1_sig_new2(rch_module *m, rch_type ret, rch_type ret2, unsigned nret2, const rch_type *params, size_t nparams, size_t nfixed);
+rch_sig rch_v1_sig_new_x87(rch_module *m, const rch_type *params, size_t nparams, size_t nfixed);
 rch_sig rch_v1_sig_new_va(rch_module *m, rch_type ret, const rch_type *params, size_t nparams, size_t nfixed);
 
 /* functions */
@@ -556,6 +558,7 @@ void rch_v1_jit_free(rch_jit *j);
 #define rch_ret rch_v1_ret
 #define rch_select rch_v1_select
 #define rch_sig_new rch_v1_sig_new
+#define rch_sig_new_x87 rch_v1_sig_new_x87
 #define rch_sig_new2 rch_v1_sig_new2
 #define rch_slotaddr rch_v1_slotaddr
 #define rch_argarea rch_v1_argarea

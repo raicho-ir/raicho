@@ -398,6 +398,10 @@ static void lower_call(em *e, const rch_ins *in) {
     u8(e, 0x41); u8(e, 0xff); u8(e, 0xd3);
   }
   if (pad) { rex(e, 1, 0, RSP); u8(e, 0x81); u8(e, 0xc4); u32(e, pad); }
+  if (sg->cc == RCH_CC_SYSV_X87) { /* fstp qword [rsp-8]; movsd xmm0, [rsp-8]: the result arrives in st0 */
+    u8(e, 0xdd); u8(e, 0x5c); u8(e, 0x24); u8(e, 0xf8);
+    u8(e, 0xf2); u8(e, 0x0f); u8(e, 0x10); u8(e, 0x44); u8(e, 0x24); u8(e, 0xf8);
+  }
   if (in->res != RCH_NOVAL) {
     unsigned rt = e->f->vtype[in->res];
     if (rt == RCH_F32 || rt == RCH_F64) stx(e, in->res, 0); else st(e, in->res, RAX);
@@ -924,6 +928,10 @@ static bool lower_ins(em *e, const rch_ins *in, uint32_t bi, uint32_t nblocks) {
       if (in->a != RCH_NOVAL) {
         unsigned rt = e->f->vtype[in->a];
         if (rt == RCH_F32 || rt == RCH_F64) ldx(e, 0, in->a); else ld(e, RAX, in->a, EXT_Z);
+        if (e->m->sigs[e->f->sig].cc == RCH_CC_SYSV_X87 && rt == RCH_F64) { /* movsd [rsp-8], xmm0; fld qword [rsp-8] */
+          u8(e, 0xf2); u8(e, 0x0f); u8(e, 0x11); u8(e, 0x44); u8(e, 0x24); u8(e, 0xf8);
+          u8(e, 0xdd); u8(e, 0x44); u8(e, 0x24); u8(e, 0xf8);
+        }
       }
       for (k = 0; (int)k < e->nsaved; k++) op_m(e, 0, 1, 0x8b, 1, e->saved_reg[k], RBP, e->saved_off[k]);
       u8(e, 0xc9); u8(e, 0xc3);
