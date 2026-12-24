@@ -171,7 +171,7 @@ rch_status rch_v1_link_modules(rch_module *const *mods, size_t nm, rch_module **
       sym *s = g->link == RCH_LINK_INTERNAL ? NULL : find(&l, g->name);
       if (s && !(s->mod == mi && s->idx == i)) continue; /* only the winner contributes relocations */
       for (j = 0; j < g->nrelocs; j++)
-        rch_v1_global_add_reloc(out, gmaps[mi][i], g->relocs[j].off, remap_sym(g->relocs[j].target, gmaps[mi], fmaps[mi]), g->relocs[j].addend);
+        rch_v1_global_add_reloc_kind(out, gmaps[mi][i], g->relocs[j].off, remap_sym(g->relocs[j].target, gmaps[mi], fmaps[mi]), g->relocs[j].addend, g->relocs[j].kind);
     }
     for (i = 0; i < m->nfuncs; i++) {
       const rch_func *of = m->funcs[i];

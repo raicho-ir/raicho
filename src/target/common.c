@@ -103,6 +103,7 @@ rch_status rch_emit_globals(rch_module *m, rch_obj *o, int os, int32_t *fsym, in
     if (g->link == RCH_LINK_EXTERN_DECL) continue;
     gs = &o->syms[gsym[i]];
     for (q = 0; q < g->nrelocs; q++) {
+      if (g->relocs[q].kind) continue; /* machine-code relocation, applied where the code is emitted */
       uint32_t tg = g->relocs[q].target;
       int32_t ts = (tg & RCH_SYM_FUNC_BIT) ? fsym[tg & ~RCH_SYM_FUNC_BIT] : gsym[tg];
       rch_obj_add_reloc(o, gs->sec, gs->value + g->relocs[q].off, RELOC_ABS64, ts, g->relocs[q].addend);

@@ -174,7 +174,13 @@ void rch_v1_global_add_reloc(rch_module *m, uint32_t g, uint64_t offset, rch_sym
   r.off = offset;
   r.target = target;
   r.addend = addend;
+  r.kind = 0;
   RCH_PUSH(&m->arena, x->relocs, x->nrelocs, x->caprelocs, r);
+}
+void rch_v1_global_add_reloc_kind(rch_module *m, uint32_t g, uint64_t offset, rch_sym target, int64_t addend, int kind) {
+  rch_global *x = &m->globals[g];
+  rch_v1_global_add_reloc(m, g, offset, target, addend);
+  x->relocs[x->nrelocs - 1].kind = kind;
 }
 rch_sym rch_v1_sym_global(uint32_t g) { return g; }
 rch_sym rch_v1_sym_func(uint32_t funcidx) { return funcidx | RCH_SYM_FUNC_BIT; }
@@ -399,7 +405,7 @@ rch_module *rch_module_clone(const rch_module *src) {
     d->vis = g->vis; d->link = g->link; d->dll = g->dll; d->flags = g->flags; d->tlsmodel = g->tlsmodel;
     if (g->section) d->section = rch_arena_strdup(&m->arena, g->section);
     if (g->has_init) rch_v1_global_set_init(m, n, g->init, g->init_len);
-    for (j = 0; j < g->nrelocs; j++) rch_v1_global_add_reloc(m, n, g->relocs[j].off, g->relocs[j].target, g->relocs[j].addend);
+    for (j = 0; j < g->nrelocs; j++) rch_v1_global_add_reloc_kind(m, n, g->relocs[j].off, g->relocs[j].target, g->relocs[j].addend, g->relocs[j].kind);
   }
   for (i = 0; i < src->nfiles; i++) rch_file_intern(m, src->files[i]);
   for (i = 1; i < src->nlocs; i++) rch_loc_intern(m, src->locs[i].file, src->locs[i].line, src->locs[i].col);

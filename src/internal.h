@@ -230,6 +230,7 @@ typedef struct rch_greloc {
   uint64_t off;
   uint32_t target; /* in-memory symbol number */
   int64_t addend;
+  int kind; /* 0: plain data pointer; else an RCH_GREL_* code used when the bytes are machine code (inline assembly) */
 } rch_greloc;
 
 typedef struct rch_global {

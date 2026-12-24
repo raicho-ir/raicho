@@ -268,6 +268,17 @@ static void sym_addr(em *e, int reg, uint32_t s) {
   rch_obj_add_reloc(e->o, e->text_sec, e->code->len - 4, loc ? RELOC_PC32 : RELOC_GOTPC32, objsym(e, s), -4);
 }
 
+/* machine code of an inline-assembly global, with its relocations */
+static void put_rawcode(em *e, const rch_global *g) {
+  size_t base = e->code->len, i;
+  rch_buf_put(e->code, g->init, g->init_len);
+  for (i = 0; i < g->nrelocs; i++) {
+    const rch_greloc *r = &g->relocs[i];
+    static const obj_reloc_kind map[] = {RELOC_PC32, RELOC_PC32, RELOC_CALL, RELOC_ABS64, RELOC_ABS32, RELOC_ABS32S, RELOC_GOTPC32};
+    if (r->kind > 0 && r->kind <= 6) rch_obj_add_reloc(e->o, e->text_sec, base + r->off, map[r->kind], objsym(e, r->target), r->addend);
+  }
+}
+
 /* ---------------------------------------------------------- lowering */
 
 /* A value location: a register (reg >= 0) or an rbp-relative slot. */
@@ -975,7 +986,7 @@ static bool lower_ins(em *e, const rch_ins *in, uint32_t bi, uint32_t nblocks) {
       op_m(e, 0, 1, 0x8d, 1, RAX, RBP, 16);
       st(e, in->res, RAX);
       return true;
-    case RCH_OP_RAWCODE: { const rch_global *g = &e->m->globals[in->a]; rch_buf_put(e->code, g->init, g->init_len); return true; }
+    case RCH_OP_RAWCODE: put_rawcode(e, &e->m->globals[in->a]); return true;
     case RCH_OP_UNREACHABLE: u8(e, 0x0f); u8(e, 0x0b); return true;
     case RCH_OP_TRAP: mov_ri(e, RAX, in->a); u8(e, 0x0f); u8(e, 0x0b); return true;
     case RCH_OP_CALL: case RCH_OP_CALL_INDIRECT: lower_call(e, in); return true;
@@ -1254,7 +1265,7 @@ static void emit_func(em *e, rch_func *f) {
     for (bi = 0; bi < f->nblocks; bi++)
       for (q = 0; q < f->blocks[bi]->nins; q++) {
         const rch_ins *in = &f->blocks[bi]->ins[q];
-        if (in->op == RCH_OP_RAWCODE) { const rch_global *g = &e->m->globals[in->a]; rch_buf_put(e->code, g->init, g->init_len); }
+        if (in->op == RCH_OP_RAWCODE) put_rawcode(e, &e->m->globals[in->a]);
       }
     s = &e->o->syms[e->fsym[f->index]];
     s->sec = e->text_sec; s->value = start; s->size = e->code->len - start;

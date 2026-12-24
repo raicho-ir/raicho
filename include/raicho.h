@@ -215,6 +215,9 @@ void rch_v1_global_set_section(rch_module *m, uint32_t g, const char *section);
 void rch_v1_global_set_init(rch_module *m, uint32_t g, const void *bytes, uint64_t len);
 void rch_v1_global_add_reloc(rch_module *m, uint32_t g, uint64_t offset, rch_sym target,
                              int64_t addend);
+/* relocation kinds for constant globals emitted as machine code with rch_rawcode */
+enum { RCH_GREL_PC32 = 1, RCH_GREL_CALL = 2, RCH_GREL_ABS64 = 3, RCH_GREL_ABS32 = 4, RCH_GREL_ABS32S = 5, RCH_GREL_GOTPC32 = 6 };
+void rch_v1_global_add_reloc_kind(rch_module *m, uint32_t g, uint64_t offset, rch_sym target, int64_t addend, int kind);
 rch_sym rch_v1_sym_global(uint32_t g);
 rch_sym rch_v1_sym_func(uint32_t funcidx);
 
@@ -507,6 +510,7 @@ void rch_v1_jit_free(rch_jit *j);
 #define rch_func_set_attrs rch_v1_func_set_attrs
 #define rch_func_slot_new rch_v1_func_slot_new
 #define rch_global_add_reloc rch_v1_global_add_reloc
+#define rch_global_add_reloc_kind rch_v1_global_add_reloc_kind
 #define rch_global_new rch_v1_global_new
 #define rch_global_set_attrs rch_v1_global_set_attrs
 #define rch_global_set_init rch_v1_global_set_init
