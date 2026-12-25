@@ -21,6 +21,7 @@
 typedef struct rch_chunk {
   struct rch_chunk *next;
   size_t cap, used;
+  size_t last_off, last_size; /* newest block (for in-place growth); size 0 = none */
 } rch_chunk;
 
 typedef struct rch_arena {

@@ -60,6 +60,8 @@ void *rch_arena_alloc(rch_arena *a, size_t size, size_t align) {
       off = (size_t)(((base + c->used + align - 1) & ~(uintptr_t)(align - 1)) - base);
       if (off + size <= c->cap) {
         c->used = off + size;
+        c->last_off = off;
+        c->last_size = size;
         return (void *)(base + off);
       }
     }
@@ -92,7 +94,17 @@ char *rch_arena_strdup(rch_arena *a, const char *s) { return rch_arena_strndup(a
 
 void *rch_arena_grow(rch_arena *a, void *old, size_t n, size_t *cap, size_t elem) {
   size_t nc = *cap ? *cap * 2 : 8;
-  void *p = rch_arena_alloc(a, nc * elem, 16);
+  void *p;
+  rch_chunk *c = a->head;
+  /* newest block of the current chunk: extend it in place instead of abandoning it */
+  if (old && c && c->last_size && (char *)old == (char *)(c + 1) + c->last_off &&
+      c->last_size == *cap * elem && c->last_off + nc * elem <= c->cap) {
+    c->last_size = nc * elem;
+    c->used = c->last_off + c->last_size;
+    *cap = nc;
+    return old;
+  }
+  p = rch_arena_alloc(a, nc * elem, 16);
   if (old && n) memcpy(p, old, n * elem);
   *cap = nc;
   return p;
