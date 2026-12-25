@@ -30,6 +30,7 @@ typedef struct finfo { /* prologue facts for Windows unwind info */
 
 
 typedef struct em {
+  rch_arena scratch;
   rch_module *m;
   rch_obj *o;
   rch_diag_list *dl;
@@ -929,7 +930,7 @@ static bool lower_ins(em *e, const rch_ins *in, uint32_t bi, uint32_t nblocks) {
       uint32_t nc = in->nedges - 1, q;
       ld(e, RAX, in->a, EXT_Z);
       sc.in = in; sc.t = t; sc.bi = bi;
-      sc.ord = rch_arena_alloc(&e->m->arena, (nc + 1) * 4, 4);
+      sc.ord = rch_arena_alloc(&e->scratch, (nc + 1) * 4, 4);
       for (q = 0; q < nc; q++) sc.ord[q] = q;
       sw_sort(&sc, nc);
       sw_range(e, &sc, 0, nc);
@@ -1070,29 +1071,29 @@ static void pick_regs(em *e, rch_func *f) {
   static const int regs[5] = {RBX, R12, R13, R14, R15};
   static const int cregs[4] = {R8, R9, R10, R11}; /* caller-saved: only for intervals without clobbering instructions */
   size_t bi, q, nv = f->nvals;
-  uint64_t *w = rch_arena_alloc(&e->m->arena, (nv + 1) * 8, 8);
-  uint32_t *lo = rch_arena_alloc(&e->m->arena, (nv + 1) * 4, 4);
-  uint32_t *hi = rch_arena_alloc(&e->m->arena, (nv + 1) * 4, 4);
-  uint32_t *bs = rch_arena_alloc(&e->m->arena, (f->nblocks + 1) * 4, 4);
-  uint32_t *be = rch_arena_alloc(&e->m->arena, (f->nblocks + 1) * 4, 4);
-  uint8_t *depth = rch_arena_alloc(&e->m->arena, f->nblocks + 1, 1);
-  uint8_t *done = rch_arena_alloc(&e->m->arena, nv + 1, 1);
+  uint64_t *w = rch_arena_alloc(&e->scratch, (nv + 1) * 8, 8);
+  uint32_t *lo = rch_arena_alloc(&e->scratch, (nv + 1) * 4, 4);
+  uint32_t *hi = rch_arena_alloc(&e->scratch, (nv + 1) * 4, 4);
+  uint32_t *bs = rch_arena_alloc(&e->scratch, (f->nblocks + 1) * 4, 4);
+  uint32_t *be = rch_arena_alloc(&e->scratch, (f->nblocks + 1) * 4, 4);
+  uint8_t *depth = rch_arena_alloc(&e->scratch, f->nblocks + 1, 1);
+  uint8_t *done = rch_arena_alloc(&e->scratch, nv + 1, 1);
   uint32_t pos = 0, *clob;
   uint32_t *cilo[4], *cihi[4];
   size_t cnass[4] = {0};
   uint32_t *ilo[5], *ihi[5];
   size_t nass[5] = {0};
   int k;
-  e->vreg = rch_arena_alloc(&e->m->arena, (nv + 1), 1);
+  e->vreg = rch_arena_alloc(&e->scratch, (nv + 1), 1);
   memset(e->vreg, 0xff, nv + 1);
-  e->fvreg = rch_arena_alloc(&e->m->arena, (nv + 1), 1);
+  e->fvreg = rch_arena_alloc(&e->scratch, (nv + 1), 1);
   memset(e->fvreg, 0xff, nv + 1);
   e->nsaved = 0;
   memset(done, 0, nv + 1);
   rch_build_intervals(f, w, lo, hi, depth, bs, be);
   /* positions of instructions that use r8-r11 or the argument registers (same position space as the intervals) */
   for (bi = 0; bi < f->nblocks; bi++) if (be[bi] + 1 > pos) pos = be[bi] + 1;
-  clob = rch_arena_alloc(&e->m->arena, ((size_t)pos + 2) * 4, 4);
+  clob = rch_arena_alloc(&e->scratch, ((size_t)pos + 2) * 4, 4);
   memset(clob, 0, ((size_t)pos + 2) * 4);
   for (bi = 0; bi < f->nblocks; bi++) {
     const rch_block *b = f->blocks[bi];
@@ -1106,12 +1107,12 @@ static void pick_regs(em *e, rch_func *f) {
   }
   { uint32_t p2; for (p2 = 1; p2 < pos; p2++) clob[p2] += clob[p2 - 1]; }
   for (k = 0; k < 5; k++) {
-    ilo[k] = rch_arena_alloc(&e->m->arena, (nv + 1) * 4, 4);
-    ihi[k] = rch_arena_alloc(&e->m->arena, (nv + 1) * 4, 4);
+    ilo[k] = rch_arena_alloc(&e->scratch, (nv + 1) * 4, 4);
+    ihi[k] = rch_arena_alloc(&e->scratch, (nv + 1) * 4, 4);
   }
   for (k = 0; k < 4; k++) {
-    cilo[k] = rch_arena_alloc(&e->m->arena, (nv + 1) * 4, 4);
-    cihi[k] = rch_arena_alloc(&e->m->arena, (nv + 1) * 4, 4);
+    cilo[k] = rch_arena_alloc(&e->scratch, (nv + 1) * 4, 4);
+    cihi[k] = rch_arena_alloc(&e->scratch, (nv + 1) * 4, 4);
   }
   for (;;) {
     uint32_t best = 0, v;
@@ -1158,7 +1159,7 @@ static void pick_regs(em *e, rch_func *f) {
   if (e->os != OS_WINDOWS && !is_win64(e, e->m->sigs[f->sig].cc)) {
     uint32_t *flo[4], *fhi[4];
     size_t fnass[4] = {0};
-    for (k = 0; k < 4; k++) { flo[k] = rch_arena_alloc(&e->m->arena, (nv + 1) * 4, 4); fhi[k] = rch_arena_alloc(&e->m->arena, (nv + 1) * 4, 4); }
+    for (k = 0; k < 4; k++) { flo[k] = rch_arena_alloc(&e->scratch, (nv + 1) * 4, 4); fhi[k] = rch_arena_alloc(&e->scratch, (nv + 1) * 4, 4); }
     memset(done, 0, nv + 1);
     for (;;) {
       uint32_t best = 0, v;
@@ -1187,7 +1188,7 @@ static void pick_regs(em *e, rch_func *f) {
 }
 
 
-static void emit_func(em *e, rch_func *f) {
+static void emit_func_inner(em *e, rch_func *f) {
   static const int gp[6] = {RDI, RSI, RDX, RCX, R8, R9};
   const rch_sigdef *sg = &e->m->sigs[f->sig];
   size_t start, bi, maxn = 0, q;
@@ -1197,8 +1198,8 @@ static void emit_func(em *e, rch_func *f) {
   e->f = f;
   e->nfix = e->ndiv = e->nal = 0;
   e->last_loc = 0;
-  e->block_off = rch_arena_alloc(&e->m->arena, f->nblocks * sizeof(size_t), 8);
-  e->slot_off = rch_arena_alloc(&e->m->arena, (f->nslots + 1) * sizeof(int32_t), 4);
+  e->block_off = rch_arena_alloc(&e->scratch, f->nblocks * sizeof(size_t), 8);
+  e->slot_off = rch_arena_alloc(&e->scratch, (f->nslots + 1) * sizeof(int32_t), 4);
   for (bi = 0; bi < f->nblocks; bi++) {
     const rch_block *b = f->blocks[bi];
     f->blocks[bi]->scratch = (uint32_t)bi;
@@ -1208,8 +1209,8 @@ static void emit_func(em *e, rch_func *f) {
       for (z = 0; z < in->nedges; z++) if (in->edges[z].nargs > maxn) maxn = in->edges[z].nargs;
     }
   }
-  e->isconst = rch_arena_alloc(&e->m->arena, f->nvals + 1, 1);
-  e->ival = rch_arena_alloc(&e->m->arena, (f->nvals + 1) * 8, 8);
+  e->isconst = rch_arena_alloc(&e->scratch, f->nvals + 1, 1);
+  e->ival = rch_arena_alloc(&e->scratch, (f->nvals + 1) * 8, 8);
   memset(e->isconst, 0, f->nvals + 1);
   for (bi = 0; bi < f->nblocks; bi++) {
     const rch_block *b = f->blocks[bi];
@@ -1231,7 +1232,7 @@ static void emit_func(em *e, rch_func *f) {
   }
   e->vbase = 8 * e->nsaved;
   for (k = 0; (int)k < e->nsaved; k++) e->saved_off[k] = -8 * ((int32_t)k + 1);
-  e->vslot = rch_arena_alloc(&e->m->arena, (f->nvals + 1) * 4, 4);
+  e->vslot = rch_arena_alloc(&e->scratch, (f->nvals + 1) * 4, 4);
   cur = e->vbase + 8 * (int64_t)rch_assign_frame_slots(e->m, f, e->isconst, e->vreg, e->fvreg, e->vslot);
   { uint8_t *suse = rch_slots_in_use(e->m, f);
   for (q = 0; q < f->nslots; q++) {
@@ -1478,11 +1479,18 @@ static void emit_pdata(em *e) {
 
 /* ------------------------------------------------------------- module */
 
+/* per-function working arrays live in a scratch arena that is dropped after each function */
+static void emit_func(em *e, rch_func *f) {
+  emit_func_inner(e, f);
+  rch_arena_release(&e->scratch);
+}
+
 rch_status rch_x86_64_emit(rch_module *m, int os, unsigned options, rch_obj **out, rch_diag_list *dl) {
   em E, *e = &E;
   rch_obj *o;
   size_t i;
   memset(e, 0, sizeof *e);
+  rch_arena_init(&e->scratch, m->host);
   o = rch_obj_new(m->host, ARCH_X86_64, os);
   if (!o) return RCH_ERR_NOMEM;
   e->m = m; e->o = o; e->dl = dl; e->os = os;

@@ -17,6 +17,7 @@ enum { EXT_Z = 0, EXT_S = 1 };
 typedef struct fix { size_t pos; uint32_t target; } fix;
 
 typedef struct em {
+  rch_arena scratch;
   rch_module *m;
   rch_obj *o;
   rch_diag_list *dl;
@@ -913,7 +914,7 @@ static bool lower_ins(em *e, const rch_ins *in, uint32_t bi) {
       uint32_t nc = in->nedges - 1, q;
       ld(e, T0, in->a, EXT_Z);
       sc.in = in; sc.t = t; sc.bi = bi;
-      sc.ord = rch_arena_alloc(&e->m->arena, (nc + 1) * 4, 4);
+      sc.ord = rch_arena_alloc(&e->scratch, (nc + 1) * 4, 4);
       for (q = 0; q < nc; q++) sc.ord[q] = q;
       sw_sort(&sc, nc);
       sw_range(e, &sc, 0, nc);
@@ -982,7 +983,7 @@ static bool lower_ins(em *e, const rch_ins *in, uint32_t bi) {
 
 /* --------------------------------------------------------- functions */
 
-static void emit_func(em *e, rch_func *f) {
+static void emit_func_inner(em *e, rch_func *f) {
   size_t start, bi, maxn = 0, q;
   int64_t cur;
   uint32_t k, ng = 0, nx = 0, ns = 0;
@@ -990,10 +991,10 @@ static void emit_func(em *e, rch_func *f) {
   e->nfix = 0;
   e->last_loc = 0;
   e->va_area = false;
-  e->block_off = rch_arena_alloc(&e->m->arena, f->nblocks * sizeof(size_t) + 8, 8);
-  e->slot_off = rch_arena_alloc(&e->m->arena, (f->nslots + 1) * sizeof(int32_t), 4);
-  e->isconst = rch_arena_alloc(&e->m->arena, f->nvals + 1, 1);
-  e->ival = rch_arena_alloc(&e->m->arena, (f->nvals + 1) * 8, 8);
+  e->block_off = rch_arena_alloc(&e->scratch, f->nblocks * sizeof(size_t) + 8, 8);
+  e->slot_off = rch_arena_alloc(&e->scratch, (f->nslots + 1) * sizeof(int32_t), 4);
+  e->isconst = rch_arena_alloc(&e->scratch, f->nvals + 1, 1);
+  e->ival = rch_arena_alloc(&e->scratch, (f->nvals + 1) * 8, 8);
   memset(e->isconst, 0, f->nvals + 1);
   for (bi = 0; bi < f->nblocks; bi++) {
     const rch_block *b = f->blocks[bi];
@@ -1008,11 +1009,11 @@ static void emit_func(em *e, rch_func *f) {
       }
     }
   }
-  e->vreg = rch_arena_alloc(&e->m->arena, f->nvals + 1, 1);
+  e->vreg = rch_arena_alloc(&e->scratch, f->nvals + 1, 1);
   e->saved_mask = rch_assign_callee_saved(e->m, (rch_func *)f, e->isconst, NSAVED, e->vreg, false);
-  e->fvreg = rch_arena_alloc(&e->m->arena, f->nvals + 1, 1);
+  e->fvreg = rch_arena_alloc(&e->scratch, f->nvals + 1, 1);
   e->fsaved_mask = rch_assign_callee_saved(e->m, (rch_func *)f, e->isconst, NFSAVED, e->fvreg, true);
-  e->vslot = rch_arena_alloc(&e->m->arena, (f->nvals + 1) * 4, 4);
+  e->vslot = rch_arena_alloc(&e->scratch, (f->nvals + 1) * 4, 4);
   cur = 16 + 8 * (int64_t)rch_assign_frame_slots(e->m, (rch_func *)f, e->isconst, e->vreg, e->fvreg, e->vslot);
   { uint8_t *suse = rch_slots_in_use(e->m, f);
   for (q = 0; q < f->nslots; q++) {
@@ -1186,11 +1187,18 @@ static void emit_ehframe(em *e) {
   }
 }
 
+/* per-function working arrays live in a scratch arena that is dropped after each function */
+static void emit_func(em *e, rch_func *f) {
+  emit_func_inner(e, f);
+  rch_arena_release(&e->scratch);
+}
+
 rch_status rch_riscv64_emit(rch_module *m, int os, unsigned options, rch_obj **out, rch_diag_list *dl) {
   em E, *e = &E;
   rch_obj *o;
   size_t i;
   memset(e, 0, sizeof *e);
+  rch_arena_init(&e->scratch, m->host);
   if (os != OS_LINUX) {
     rch_diag_add(dl, "E0001", RCH_SEV_ERROR, -1, -1, -1, "the RISC-V backend only supports Linux");
     return RCH_ERR_SELECT;
