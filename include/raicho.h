@@ -389,6 +389,7 @@ void rch_v1_pipeline_set_verify_each(rch_pipeline *p, int on);
 #define RCH_OPT_VERIFY_RA 0x20u
 #define RCH_OPT_NO_UNWIND 0x40u  /* no .eh_frame / .pdata: freestanding code that is never unwound */
 #define RCH_OPT_NO_DEBUG 0x80u   /* no DWARF / CodeView line tables */
+#define RCH_OPT_CONSUME 0x200u   /* the module may be optimised in place (no private copy; saves memory); it is unusable afterwards */
 #define RCH_OPT_KERNEL (RCH_OPT_NO_UNWIND | RCH_OPT_NO_DEBUG | 0x100u) /* kernel / bare-metal objects */
 
 rch_status rch_v1_compile(rch_module *m, const rch_target *t, const rch_pipeline *p, int ra_mode,

@@ -46,18 +46,18 @@ rch_status rch_v1_compile_ex(rch_module *m, const rch_target *t, const rch_pipel
   st = rch_v1_verify(m, RCH_VERIFY_FULL, &dl);
   if (st != RCH_OK) { merge_diags(diags, dl); return RCH_ERR_VERIFY; }
   rch_v1_diag_free(dl);
-  w = rch_module_clone(m);
+  w = (options & RCH_OPT_CONSUME) ? m : rch_module_clone(m);
   if (!w) return RCH_ERR_NOMEM;
   if (p) {
     dl = NULL;
     st = rch_v1_optimize(w, p, &dl);
-    if (st != RCH_OK) { merge_diags(diags, dl); rch_v1_module_free(w); return st; }
+    if (st != RCH_OK) { merge_diags(diags, dl); if (w != m) rch_v1_module_free(w); return st; }
     rch_v1_diag_free(dl);
   }
   dl = NULL;
   if (rch_v1_verify(w, RCH_VERIFY_FULL, &dl) != RCH_OK) {
     merge_diags(diags, dl);
-    rch_v1_module_free(w);
+    if (w != m) rch_v1_module_free(w);
     return RCH_ERR_VERIFY;
   }
   rch_v1_diag_free(dl);
@@ -69,7 +69,7 @@ rch_status rch_v1_compile_ex(rch_module *m, const rch_target *t, const rch_pipel
     default: st = RCH_ERR_TARGET; break;
   }
   if (rch_v1_diag_errors(dl) == 0 || st == RCH_OK) rch_v1_diag_free(dl); else merge_diags(diags, dl);
-  rch_v1_module_free(w);
+  if (w != m) rch_v1_module_free(w);
   return st;
 }
 
